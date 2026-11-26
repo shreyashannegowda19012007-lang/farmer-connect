@@ -42,4 +42,4 @@ pnpm-debug.log*
 # Caches
 .eslintcache
 .vite
-.tsbuildinfo
+*.tsbuildinfo
