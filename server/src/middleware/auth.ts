@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../prismaClient';
+import { ENV } from '../config/env';
 
 interface JwtPayload {
   userId: string;
@@ -27,7 +28,8 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     }
 
     const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as JwtPayload;
+    const jwtSecret = (ENV.JWT_SECRET || process.env.JWT_SECRET) as string;
+    const decoded = jwt.verify(token, jwtSecret) as JwtPayload;
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },

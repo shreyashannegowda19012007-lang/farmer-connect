@@ -7,7 +7,7 @@ const router = Router();
 
 // GET /api/produce
 // Returns all available produce. Authenticated users can view this (e.g. buyers looking for produce)
-router.get('/', authenticate, async (req, res) => {
+router.get('/', authenticate, async (_req, res) => {
   try {
     const produce = await prisma.produce.findMany({
       where: { status: 'AVAILABLE' },

@@ -7,7 +7,7 @@ const router = Router();
 
 // GET /api/requirements
 // Returns all active requirements. Authenticated users can view this (e.g. farmers looking for demand)
-router.get('/', authenticate, async (req, res) => {
+router.get('/', authenticate, async (_req, res) => {
   try {
     const requirements = await prisma.requirement.findMany({
       where: { status: 'OPEN' },

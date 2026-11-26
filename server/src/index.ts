@@ -3,12 +3,6 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import { ENV, validateEnv } from './config/env';
 
-dotenv.config();
-validateEnv();
-
-const app = express();
-const port = ENV.PORT;
-
 import authRoutes from './routes/auth';
 import produceRoutes from './routes/produce';
 import requirementRoutes from './routes/requirements';
@@ -16,6 +10,12 @@ import orderRoutes from './routes/orders';
 import matchRoutes from './routes/matches';
 import paymentRoutes from './routes/payments';
 import escrowRoutes from './routes/escrow';
+
+dotenv.config();
+validateEnv();
+
+const app = express();
+const port = ENV.PORT;
 
 app.use(cors({
   origin: ENV.CORS_ORIGINS
@@ -30,7 +30,7 @@ app.use('/api/matches', matchRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/escrow', escrowRoutes);
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 

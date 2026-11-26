@@ -5,10 +5,6 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['./test-setup.ts'],
     globalSetup: ['./test-global-setup.ts'],
-    poolOptions: {
-      threads: {
-        singleThread: true,
-      },
-    },
+    fileParallelism: false,
   },
 });

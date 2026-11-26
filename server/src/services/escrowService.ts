@@ -81,7 +81,7 @@ export class EscrowService {
     });
   }
 
-  async releaseFunds(paymentId: string, requestorId: string, requestorRole: string, idempotencyKey: string) {
+  async releaseFunds(paymentId: string, _requestorId: string, requestorRole: string, idempotencyKey: string) {
     if (!idempotencyKey || idempotencyKey.trim() === '' || idempotencyKey.length > 100) {
       throw new Error('INVALID_IDEMPOTENCY_KEY');
     }

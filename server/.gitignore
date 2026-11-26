@@ -3,3 +3,9 @@ dist
 .env
 dev.db
 dev.db-journal
+test.db
+test.db-journal
+.agents
+.claude
+.cursor
+.devin

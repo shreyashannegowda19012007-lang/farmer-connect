@@ -1,0 +1,174 @@
+import React from 'react';
+import { Role, Requirement, MatchItem } from '../../types';
+
+export function MatchesView({
+  role,
+  matches,
+  myReqs,
+  loading,
+  onReqSubmit,
+  onPurchaseMatch,
+}: {
+  role: Role;
+  matches: MatchItem[];
+  myReqs: Requirement[];
+  loading: boolean;
+  onReqSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
+  onPurchaseMatch: (produceId: string, requirementId: string, quantity: number) => void;
+}) {
+  return (
+    <section className="grid2">
+      <div className="card">
+        <h3>{role === 'BUYER' ? 'Smart Requirement Matches' : 'Market Demand for Your Crops'}</h3>
+        <p className="muted">
+          {role === 'BUYER'
+            ? 'Produce listings algorithmically matching your open procurement requirements.'
+            : 'Open commercial buyer requirements matched against your available crops.'}
+        </p>
+
+        {matches.length === 0 ? (
+          <p className="muted" style={{ padding: '20px 0' }}>
+            {role === 'BUYER'
+              ? 'No open requirements or matching produce found. Post a requirement to trigger matching!'
+              : 'No open buyer demand found matching your listed crops.'}
+          </p>
+        ) : (
+          matches.map((m, idx) => (
+            <div key={idx} style={{ border: '1px solid #eef0ed', padding: 15, borderRadius: 8, marginBottom: 15 }}>
+              <span className="eyebrow">
+                {role === 'BUYER'
+                  ? `Requirement: ${m.crop} (${m.requestedQuantity} kg)`
+                  : `Your Produce: ${m.crop} (${m.availableQuantity} kg available · ₹${m.price}/kg)`}
+              </span>
+
+              {role === 'BUYER' ? (
+                m.matchedProduce && m.matchedProduce.length > 0 ? (
+                  m.matchedProduce.map(p => (
+                    <div
+                      key={p.produceId}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginTop: 10,
+                        padding: 10,
+                        background: '#f8f9f8',
+                        borderRadius: 6
+                      }}
+                    >
+                      <div>
+                        <b>{p.supplierName}</b> ({p.location})<br />
+                        <span className="muted">{p.availableQuantity} kg available · ₹{p.price}/kg</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ fontSize: 12, padding: '6px 12px' }}
+                        onClick={() => onPurchaseMatch(p.produceId, m.requirementId || '', Math.min(m.requestedQuantity || 0, p.availableQuantity))}
+                        disabled={loading}
+                      >
+                        Purchase Match
+                      </button>
+                    </div>
+                  ))
+                ) : (
+                  <p className="muted" style={{ marginTop: 8 }}>No suppliers currently matching this crop specification.</p>
+                )
+              ) : (
+                m.matchedRequirements && m.matchedRequirements.length > 0 ? (
+                  m.matchedRequirements.map(r => (
+                    <div
+                      key={r.requirementId}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginTop: 10,
+                        padding: 10,
+                        background: '#f8f9f8',
+                        borderRadius: 6
+                      }}
+                    >
+                      <div>
+                        <b>Buyer: {r.buyerName}</b><br />
+                        <span className="muted">Demands: {r.requestedQuantity} kg to {r.deliveryLocation}</span>
+                      </div>
+                      <span className="badge green">Match Confirmed</span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="muted" style={{ marginTop: 8 }}>No active buyer requirements found for this produce.</p>
+                )
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {role === 'BUYER' && (
+        <div className="card">
+          <h3>Post New Requirement</h3>
+          <p className="muted">Specify crops, quantity, and delivery destination.</p>
+          <form onSubmit={onReqSubmit}>
+            <div className="formgrid">
+              <div className="field">
+                <label>Crop</label>
+                <select name="crop">
+                  <option value="Tomato">Tomato</option>
+                  <option value="Onion">Onion</option>
+                  <option value="Potato">Potato</option>
+                  <option value="Carrot">Carrot</option>
+                  <option value="Cabbage">Cabbage</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Quantity (kg)</label>
+                <input name="qty" type="number" min="1" defaultValue="500" required />
+              </div>
+              <div className="field">
+                <label>Quality Grade</label>
+                <select name="qual">
+                  <option value="Grade A">Grade A</option>
+                  <option value="Grade B">Grade B</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Delivery Location</label>
+                <input name="deliv" defaultValue="Bengaluru Central Market" required />
+              </div>
+            </div>
+            <button className="btn" type="submit" style={{ marginTop: 16 }} disabled={loading}>
+              {loading ? 'Posting...' : 'Post Requirement'}
+            </button>
+          </form>
+
+          {myReqs.length > 0 && (
+            <div style={{ marginTop: 24 }}>
+              <h4>My Active Requirements</h4>
+              <table className="table" style={{ marginTop: 8 }}>
+                <thead>
+                  <tr>
+                    <th>Crop</th>
+                    <th>Quantity</th>
+                    <th>Grade</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {myReqs.map(r => (
+                    <tr key={r.id}>
+                      <td>{r.crop}</td>
+                      <td>{r.quantity} kg</td>
+                      <td>{r.qualityGrade}</td>
+                      <td><span className="badge green">{r.status}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

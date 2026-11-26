@@ -1,0 +1,135 @@
+import { useState, useEffect } from 'react';
+import { apiFetch } from '../lib/api';
+import { Order, Payment, Role } from '../types';
+import { EscrowWidget } from './EscrowWidget';
+
+export function PaymentWidget({
+  order,
+  role,
+  onEscrowReleased,
+}: {
+  order: Order;
+  role: Role;
+  onEscrowReleased?: () => void;
+}) {
+  const [payment, setPayment] = useState<Payment | null>(null);
+  const [pmtLoading, setPmtLoading] = useState(false);
+  const [pmtError, setPmtError] = useState('');
+
+  const refreshPayment = () => {
+    apiFetch(`/orders/${order.id}/payment`)
+      .then(res => setPayment(res.data.payment))
+      .catch(() => setPayment(null));
+  };
+
+  useEffect(() => {
+    refreshPayment();
+  }, [order.id]);
+
+  const handleInitPayment = async () => {
+    try {
+      setPmtLoading(true);
+      setPmtError('');
+      const idempotencyKey = `pmt_${order.id}_${Date.now()}`;
+      const res = await apiFetch('/payments', {
+        method: 'POST',
+        data: { orderId: order.id, idempotencyKey }
+      });
+      setPayment(res.data.payment);
+    } catch (e: any) {
+      setPmtError(e.message);
+    } finally {
+      setPmtLoading(false);
+    }
+  };
+
+  const handleSimulatePayment = async (success: boolean) => {
+    if (!payment) return;
+    try {
+      setPmtLoading(true);
+      setPmtError('');
+      const res = await apiFetch(`/payments/${payment.id}/simulate`, {
+        method: 'POST',
+        data: { success }
+      });
+      setPayment(res.data.payment);
+    } catch (e: any) {
+      setPmtError(e.message);
+    } finally {
+      setPmtLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: 15, padding: 15, border: '1px dashed #cfd8d2', borderRadius: 8, background: '#fbfcfb' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <span className="eyebrow" style={{ fontSize: 11 }}>Simulated Payment Gateway</span>
+          <h5 style={{ margin: '4px 0', fontSize: 14 }}>
+            Order Settlement: ₹{(order.agreedPrice * order.agreedQuantity).toLocaleString()}
+          </h5>
+        </div>
+        {payment && (
+          <span className={`badge ${payment.status === 'CAPTURED' ? 'green' : payment.status === 'FAILED' ? 'red' : 'orange'}`}>
+            Payment: {payment.status}
+          </span>
+        )}
+      </div>
+
+      {pmtError && <div className="alert-box error" style={{ marginTop: 8, padding: '6px 10px' }}>{pmtError}</div>}
+
+      {!payment ? (
+        <div style={{ marginTop: 8 }}>
+          <p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>
+            No payment initiated yet for this order.
+          </p>
+          {role === 'BUYER' && order.status !== 'CANCELLED' && (
+            <button
+              className="btn"
+              style={{ fontSize: 12, padding: '5px 12px' }}
+              onClick={handleInitPayment}
+              disabled={pmtLoading}
+            >
+              {pmtLoading ? 'Initializing...' : 'Initialize Payment Intent'}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
+            <span>Transaction Ref: <code style={{ fontSize: 11 }}>{payment.providerTxId || payment.id.substring(0, 10)}</code></span>
+            <span>Amount in Paise: {payment.amount}</span>
+          </div>
+
+          {payment.status === 'PENDING' && role === 'BUYER' && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button
+                className="btn"
+                style={{ fontSize: 12, padding: '5px 12px' }}
+                onClick={() => handleSimulatePayment(true)}
+                disabled={pmtLoading}
+              >
+                Simulate Bank Success
+              </button>
+              <button
+                className="btn light"
+                style={{ fontSize: 12, padding: '5px 12px', color: '#ba3d2d', borderColor: '#ba3d2d' }}
+                onClick={() => handleSimulatePayment(false)}
+                disabled={pmtLoading}
+              >
+                Simulate Bank Failure
+              </button>
+            </div>
+          )}
+
+          <EscrowWidget
+            order={order}
+            payment={payment}
+            role={role}
+            onReleased={onEscrowReleased}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

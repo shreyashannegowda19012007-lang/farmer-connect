@@ -1,0 +1,192 @@
+import React, { useState } from 'react';
+import { Leaf } from 'lucide-react';
+import { apiFetch, setToken } from '../lib/api';
+import { User } from '../types';
+
+export function Auth({ enter }: { enter: (u: User) => void }) {
+  const [tab, setTab] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('password123');
+  const [name, setName] = useState('');
+  const [role, setRole] = useState<'FARMER' | 'BUYER' | 'FPO'>('FARMER');
+  const [location, setLocation] = useState('');
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const res = await apiFetch('/auth/login', { method: 'POST', data: { email, password } });
+      setToken(res.data.token);
+      enter(res.data.user);
+    } catch (err: any) {
+      setError(err.message || 'Login failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      await apiFetch('/auth/register', {
+        method: 'POST',
+        data: { email, password, name, role, location: location || 'India' }
+      });
+      setSuccessMsg('Account created successfully! Signing in...');
+      const res = await apiFetch('/auth/login', { method: 'POST', data: { email, password } });
+      setToken(res.data.token);
+      enter(res.data.user);
+    } catch (err: any) {
+      setError(err.message || 'Registration failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const autofill = (em: string) => {
+    setEmail(em);
+    setPassword('password123');
+    setError('');
+  };
+
+  return (
+    <main className="login">
+      <div className="loginbox">
+        <div className="brand" style={{ marginBottom: 16 }}>
+          <span className="mark"><Leaf size={19} /></span>
+          Farmer Connect
+        </div>
+
+        <div className="tab-group">
+          <button
+            type="button"
+            className={`tab-btn ${tab === 'login' ? 'active' : ''}`}
+            onClick={() => { setTab('login'); setError(''); setSuccessMsg(''); }}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${tab === 'register' ? 'active' : ''}`}
+            onClick={() => { setTab('register'); setError(''); setSuccessMsg(''); }}
+          >
+            Create Account
+          </button>
+        </div>
+
+        {error && <div className="alert-box error">{error}</div>}
+        {successMsg && <div className="alert-box success">{successMsg}</div>}
+
+        <div style={{ marginBottom: 20 }}>
+          <span className="muted" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
+            Demo Quick-Fill:
+          </span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn light" onClick={() => autofill('farmer@demo.com')} style={{ fontSize: 12 }}>
+              Farmer Demo
+            </button>
+            <button type="button" className="btn light" onClick={() => autofill('buyer@demo.com')} style={{ fontSize: 12 }}>
+              Buyer Demo
+            </button>
+            <button type="button" className="btn light" onClick={() => autofill('admin@demo.com')} style={{ fontSize: 12 }}>
+              Admin Demo
+            </button>
+            <button type="button" className="btn light" onClick={() => autofill('fpo@demo.com')} style={{ fontSize: 12 }}>
+              FPO Demo
+            </button>
+          </div>
+        </div>
+
+        {tab === 'login' ? (
+          <form onSubmit={handleLogin}>
+            <div className="field" style={{ marginBottom: 12 }}>
+              <label>Email Address</label>
+              <input
+                type="email"
+                required
+                value={email}
+                placeholder="you@domain.com"
+                onChange={e => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="field" style={{ marginBottom: 16 }}>
+              <label>Password</label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+              />
+            </div>
+            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
+              {loading ? 'Authenticating...' : 'Sign In'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleRegister}>
+            <div className="formgrid">
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  placeholder="Ramesh Kumar"
+                  onChange={e => setName(e.target.value)}
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>Role</label>
+                <select value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO')}>
+                  <option value="FARMER">Farmer</option>
+                  <option value="BUYER">Commercial Buyer</option>
+                  <option value="FPO">Farmer Producer Org (FPO)</option>
+                </select>
+              </div>
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>Location</label>
+                <input
+                  type="text"
+                  value={location}
+                  placeholder="e.g. Kolar, Karnataka"
+                  onChange={e => setLocation(e.target.value)}
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  placeholder="name@domain.com"
+                  onChange={e => setEmail(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field" style={{ marginBottom: 16 }}>
+              <label>Password (Minimum 8 chars)</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+              />
+            </div>
+            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
+              {loading ? 'Creating Account...' : 'Register'}
+            </button>
+          </form>
+        )}
+      </div>
+    </main>
+  );
+}
