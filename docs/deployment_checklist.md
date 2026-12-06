@@ -28,7 +28,7 @@ Since SQLite is file-based, deploying to an ephemeral stateless container will w
 - **Seed**: Optionally run `npm run seed` (`npx prisma db seed`) to populate demo accounts.
 
 ## 4. Frontend Serving
-The frontend uses hash-based routing (`#/dashboard`, `#/orders-tracking`, etc.) on top of `index.html`, so static file servers (Vercel, Netlify, Nginx) serve the SPA cleanly.
+The frontend uses `react-router-dom` (`BrowserRouter`) with clean routes (`/`, `/login`, `/dashboard`, `/produce`, `/find-produce`, `/matches`, `/orders`, `/escrow`, `/price`, `/forecast`, `/quality`) and role-based route guards. Static hosts (Vercel, Netlify, Nginx) must configure SPA fallback rewrites to `index.html` (`vite preview` and `vite dev` handle this automatically).
 
 ## 5. Security & Verification
 - Verify `CORS_ORIGINS` strictly lists only trusted frontend origins.

@@ -38,13 +38,18 @@ export function Auth({
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
     setSuccessMsg('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) || !password) {
+      setError('Please enter a valid email address and password.');
+      return;
+    }
+    setLoading(true);
     try {
       const res = await apiFetch('/auth/login', {
         method: 'POST',
-        data: { email: email.trim(), password }
+        data: { email: trimmedEmail, password }
       });
       setToken(res.data.token);
       enter(res.data.user);
@@ -57,16 +62,30 @@ export function Auth({
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
     setSuccessMsg('');
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+    if (!trimmedName) {
+      setError('Full name is required.');
+      return;
+    }
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 8 || password.length > 128) {
+      setError('Password must be between 8 and 128 characters long.');
+      return;
+    }
+    setLoading(true);
     try {
       const res = await apiFetch('/auth/register', {
         method: 'POST',
         data: {
-          email: email.trim(),
+          email: trimmedEmail,
           password,
-          name: name.trim(),
+          name: trimmedName,
           role,
           location: location.trim() || undefined,
         }
@@ -137,7 +156,7 @@ export function Auth({
         </div>
 
         {tab === 'login' ? (
-          <form onSubmit={handleLogin}>
+          <form onSubmit={handleLogin} noValidate>
             <div className="field" style={{ marginBottom: 12 }}>
               <label htmlFor="auth-login-email">Email Address</label>
               <input
@@ -167,7 +186,7 @@ export function Auth({
             </button>
           </form>
         ) : (
-          <form onSubmit={handleRegister}>
+          <form onSubmit={handleRegister} noValidate>
             <div className="formgrid">
               <div className="field" style={{ marginBottom: 12 }}>
                 <label htmlFor="auth-reg-name">Full Name</label>

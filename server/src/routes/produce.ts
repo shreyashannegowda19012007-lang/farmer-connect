@@ -1,15 +1,130 @@
-import { Router } from 'express';
+import { Router, Request } from 'express';
 import { prisma } from '../prismaClient';
 import { authenticate, authorize } from '../middleware/auth';
-import { isNonEmptyString, isPositiveFiniteNumber, isValidUUID, roundQuantity } from '../utils/validation';
+import {
+  isNonEmptyString,
+  isPositiveFiniteNumber,
+  isValidUUID,
+  normalizeCrop,
+  normalizeGrade,
+  roundQuantity,
+} from '../utils/validation';
 
 const router = Router();
 
+interface ProduceFilters {
+  crop?: string;
+  location?: string;
+  grade?: string;
+  minQuantity?: number;
+  maxPrice?: number;
+  harvestDate?: string;
+  harvestFrom?: Date;
+  harvestTo?: Date;
+  status?: string;
+}
+
+function getQueryString(val: unknown): string | undefined {
+  if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+  return undefined;
+}
+
+function parseNonNegativeQueryNumber(raw: unknown, fieldName: string): number | undefined {
+  const str = getQueryString(raw);
+  if (str === undefined) return undefined;
+  const num = Number(str);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new Error(`INVALID_QUERY:${fieldName} must be a non-negative number`);
+  }
+  return num;
+}
+
+function parseQueryDate(raw: unknown, fieldName: string, endOfDay = false): Date | undefined {
+  const str = getQueryString(raw);
+  if (str === undefined) return undefined;
+  const parsed = new Date(str);
+  if (isNaN(parsed.getTime())) {
+    throw new Error(`INVALID_QUERY:${fieldName} must be a valid date`);
+  }
+  if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    parsed.setUTCHours(23, 59, 59, 999);
+  }
+  return parsed;
+}
+
+function parseProduceFilters(req: Request, allowStatusFilter = false): ProduceFilters {
+  const q = req.query;
+  const filters: ProduceFilters = {};
+
+  const crop = getQueryString(q.crop);
+  if (crop) filters.crop = normalizeCrop(crop);
+
+  const location = getQueryString(q.location);
+  if (location) filters.location = location.toLowerCase();
+
+  const rawGrade = getQueryString(q.grade) ?? getQueryString(q.qualityGrade);
+  if (rawGrade && rawGrade.toUpperCase() !== 'ALL') {
+    filters.grade = normalizeGrade(rawGrade);
+  }
+
+  filters.minQuantity = parseNonNegativeQueryNumber(q.minQuantity ?? q.quantity, 'quantity');
+  filters.maxPrice = parseNonNegativeQueryNumber(q.maxPrice ?? q.price, 'price');
+
+  const exactHarvest = getQueryString(q.harvestDate);
+  if (exactHarvest) {
+    const parsedExact = parseQueryDate(exactHarvest, 'harvestDate');
+    if (parsedExact) {
+      filters.harvestDate = parsedExact.toISOString().slice(0, 10);
+    }
+  }
+  filters.harvestFrom = parseQueryDate(q.harvestFrom, 'harvestFrom', false);
+  filters.harvestTo = parseQueryDate(q.harvestTo, 'harvestTo', true);
+
+  if (allowStatusFilter) {
+    const status = getQueryString(q.status);
+    if (status && status.toUpperCase() !== 'ALL') {
+      if (!['AVAILABLE', 'COMMITTED', 'SOLD'].includes(status)) {
+        throw new Error('INVALID_QUERY:status must be AVAILABLE, COMMITTED, or SOLD');
+      }
+      filters.status = status;
+    }
+  }
+
+  return filters;
+}
+
+function applyProduceFilters<
+  T extends {
+    crop: string;
+    location: string;
+    qualityGrade: string;
+    quantity: number;
+    expectedPrice: number;
+    harvestDate: Date;
+    status: string;
+  }
+>(items: T[], filters: ProduceFilters): T[] {
+  return items.filter(p => {
+    if (filters.crop && !normalizeCrop(p.crop).includes(filters.crop)) return false;
+    if (filters.location && !p.location.toLowerCase().includes(filters.location)) return false;
+    if (filters.grade && normalizeGrade(p.qualityGrade) !== filters.grade) return false;
+    if (filters.minQuantity !== undefined && p.quantity < filters.minQuantity) return false;
+    if (filters.maxPrice !== undefined && p.expectedPrice > filters.maxPrice) return false;
+    if (filters.harvestDate && p.harvestDate.toISOString().slice(0, 10) !== filters.harvestDate) return false;
+    if (filters.harvestFrom && p.harvestDate < filters.harvestFrom) return false;
+    if (filters.harvestTo && p.harvestDate > filters.harvestTo) return false;
+    if (filters.status && p.status !== filters.status) return false;
+    return true;
+  });
+}
+
 // GET /api/produce
-// Returns all available produce with positive inventory
-router.get('/', authenticate, async (_req, res) => {
+// Returns available produce with positive inventory, optionally filtered by crop, location, grade, quantity, price, and harvest date
+router.get('/', authenticate, async (req, res) => {
   try {
-    const produce = await prisma.produce.findMany({
+    const filters = parseProduceFilters(req, false);
+
+    const rawProduce = await prisma.produce.findMany({
       where: { status: 'AVAILABLE', quantity: { gt: 0 } },
       orderBy: { createdAt: 'desc' },
       include: {
@@ -18,23 +133,33 @@ router.get('/', authenticate, async (_req, res) => {
         },
       },
     });
+    const produce = applyProduceFilters(rawProduce, filters);
     res.json({ success: true, data: { produce } });
-  } catch (error) {
+  } catch (error: any) {
+    if (typeof error?.message === 'string' && error.message.startsWith('INVALID_QUERY:')) {
+      return res.status(400).json({ success: false, message: error.message.slice('INVALID_QUERY:'.length) });
+    }
     console.error('Get produce error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
 // GET /api/produce/mine
-// Return only the authenticated user's produce
+// Return only the authenticated user's produce (supports optional filtering)
 router.get('/mine', authenticate, authorize(['FARMER', 'FPO']), async (req, res) => {
   try {
-    const produce = await prisma.produce.findMany({
+    const filters = parseProduceFilters(req, true);
+
+    const rawProduce = await prisma.produce.findMany({
       where: { supplierId: req.user!.id },
       orderBy: { createdAt: 'desc' },
     });
+    const produce = applyProduceFilters(rawProduce, filters);
     res.json({ success: true, data: { produce } });
-  } catch (error) {
+  } catch (error: any) {
+    if (typeof error?.message === 'string' && error.message.startsWith('INVALID_QUERY:')) {
+      return res.status(400).json({ success: false, message: error.message.slice('INVALID_QUERY:'.length) });
+    }
     console.error('Get my produce error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }

@@ -5,7 +5,10 @@ export function ForecastView() {
     <section className="grid2">
       <div className="card">
         <div style={{ marginBottom: 16 }}>
-          <h3>AI Demand Forecast (MT)</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0 }}>AI Demand Forecast (MT)</h3>
+            <span className="demo">PROTOTYPE · SIMULATED DATA</span>
+          </div>
           <p className="muted">Historical consumption → forward demand simulation</p>
         </div>
         <div className="chart">

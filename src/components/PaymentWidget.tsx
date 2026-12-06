@@ -83,6 +83,9 @@ export function PaymentWidget({
           <h5 style={{ margin: '4px 0', fontSize: 14 }}>
             Order Settlement: ₹{(order.agreedPrice * order.agreedQuantity).toLocaleString()}
           </h5>
+          <span className="muted" style={{ fontSize: 11 }}>
+            Simulation only — no real funds or banking credentials are processed.
+          </span>
         </div>
         {payment && (
           <span className={`badge ${badgeClass}`}>
@@ -114,8 +117,29 @@ export function PaymentWidget({
         <div style={{ marginTop: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
             <span>Transaction Ref: <code style={{ fontSize: 11 }}>{payment.providerTxId || payment.id.substring(0, 10)}</code></span>
-            <span>Amount in Paise: {payment.amount}</span>
+            <span>
+              Gateway Amount: <b>₹{(payment.amount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> ({payment.amount} paise)
+            </span>
           </div>
+
+          {payment.status === 'FAILED' && (
+            <div style={{ marginBottom: 8 }}>
+              <p className="muted" style={{ fontSize: 12, color: '#ba3d2d', margin: '0 0 8px' }}>
+                Failure reason: {payment.failureReason || 'Simulated payment failure'}. Simulation on a failed intent is locked; initialize a new intent to retry.
+              </p>
+              {role === 'BUYER' && order.status !== 'CANCELLED' && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ fontSize: 12, padding: '5px 12px' }}
+                  onClick={handleInitPayment}
+                  disabled={pmtLoading}
+                >
+                  {pmtLoading ? 'Retrying...' : 'Retry Payment Intent'}
+                </button>
+              )}
+            </div>
+          )}
 
           {payment.status === 'PENDING' && role === 'BUYER' && order.status !== 'CANCELLED' && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>

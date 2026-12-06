@@ -22,7 +22,7 @@ export function OrdersView({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <h3>Orders & Supply Traceability</h3>
-            <p className="muted">Real-time status progression, payment simulation, and escrow tracking.</p>
+            <p className="muted">Manual order status progression, payment simulation, and simulated escrow tracking.</p>
           </div>
           <span className="muted">{orders.length} total orders</span>
         </div>

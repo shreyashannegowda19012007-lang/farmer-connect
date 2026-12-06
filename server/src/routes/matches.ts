@@ -5,6 +5,11 @@ import { normalizeCrop, normalizeGrade } from '../utils/validation';
 
 const router = Router();
 
+const PROTOTYPE_METADATA = {
+  matchingType: 'SIMULATED_DETERMINISTIC_PROTOTYPE',
+  prototypeNotice: 'Deterministic prototype matching (case-insensitive crop & normalized grade). Not a live ML model.',
+};
+
 // GET /api/matches
 // Deterministic matching (case-insensitive crop & normalized grade):
 // - BUYER: matches the buyer's open requirements with available produce
@@ -26,7 +31,11 @@ router.get('/', authenticate, authorize(['BUYER', 'FARMER', 'FPO', 'ADMIN']), as
       });
 
       if (supplierProduce.length === 0) {
-        return res.json({ success: true, data: { matches: [] }, message: 'No available produce to match.' });
+        return res.json({
+          success: true,
+          data: { matches: [], ...PROTOTYPE_METADATA },
+          message: 'Simulated deterministic matching (Prototype): No available produce to match.'
+        });
       }
 
       // Fetch all open requirements with positive quantity so crop casing never drops matches
@@ -61,7 +70,11 @@ router.get('/', authenticate, authorize(['BUYER', 'FARMER', 'FPO', 'ADMIN']), as
         };
       });
 
-      return res.json({ success: true, data: { matches }, message: 'Simulated deterministic matching (Prototype)' });
+      return res.json({
+        success: true,
+        data: { matches, ...PROTOTYPE_METADATA },
+        message: 'Simulated deterministic matching (Prototype)'
+      });
     }
 
     // BUYER or ADMIN behavior
@@ -82,7 +95,11 @@ router.get('/', authenticate, authorize(['BUYER', 'FARMER', 'FPO', 'ADMIN']), as
     });
 
     if (openRequirements.length === 0) {
-      return res.json({ success: true, data: { matches: [] }, message: 'No open requirements to match.' });
+      return res.json({
+        success: true,
+        data: { matches: [], ...PROTOTYPE_METADATA },
+        message: 'Simulated deterministic matching (Prototype): No open requirements to match.'
+      });
     }
 
     // Fetch all available produce so crop casing never drops matches
@@ -118,7 +135,11 @@ router.get('/', authenticate, authorize(['BUYER', 'FARMER', 'FPO', 'ADMIN']), as
       };
     });
 
-    res.json({ success: true, data: { matches }, message: 'Simulated deterministic matching (Prototype)' });
+    res.json({
+      success: true,
+      data: { matches, ...PROTOTYPE_METADATA },
+      message: 'Simulated deterministic matching (Prototype)'
+    });
   } catch (error) {
     console.error('Get matches error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });

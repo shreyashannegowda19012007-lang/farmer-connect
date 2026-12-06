@@ -423,6 +423,88 @@ describe('Comprehensive Workflows, Security & Edge Cases', () => {
 
       const relReplay = await request(app).post('/api/escrow/release').set('Authorization', `Bearer ${adminToken}`).send({ paymentId: pmt1Id, idempotencyKey: releaseKey });
       expect(relReplay.status).toBe(409);
+
+      // Double release on already-released payment with new key -> 400
+      const relDup = await request(app).post('/api/escrow/release').set('Authorization', `Bearer ${adminToken}`).send({ paymentId: pmt2Id, idempotencyKey: `dup-rel-${Date.now()}` });
+      expect(relDup.status).toBe(400);
+    });
+  });
+
+  describe('Produce Filtering, Deletion Guards & Matches Prototype Metadata', () => {
+    let prodAId: string;
+    let prodBId: string;
+    let activeOrderId: string;
+
+    beforeAll(async () => {
+      const pA = await request(app)
+        .post('/api/produce')
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ crop: 'Eggplant', quantity: 250, harvestDate: '2027-03-10', location: 'Mandya', qualityGrade: 'Grade A', expectedPrice: 35 });
+      expect(pA.status).toBe(201);
+      prodAId = pA.body.data.produce.id;
+      createdProduceIds.push(prodAId);
+
+      const pB = await request(app)
+        .post('/api/produce')
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ crop: 'Beetroot', quantity: 80, harvestDate: '2027-04-20', location: 'Belagavi', qualityGrade: 'Grade B', expectedPrice: 60 });
+      expect(pB.status).toBe(201);
+      prodBId = pB.body.data.produce.id;
+      createdProduceIds.push(prodBId);
+    });
+
+    it('filters GET /api/produce and GET /api/produce/mine by crop, location, grade, quantity, price, and harvestDate', async () => {
+      const byAll = await request(app)
+        .get('/api/produce?crop=eggplant&location=mandya&grade=A&minQuantity=200&maxPrice=40&harvestDate=2027-03-10')
+        .set('Authorization', `Bearer ${buyer1Token}`);
+      expect(byAll.status).toBe(200);
+      expect(byAll.body.data.produce.some((p: any) => p.id === prodAId)).toBe(true);
+      expect(byAll.body.data.produce.some((p: any) => p.id === prodBId)).toBe(false);
+
+      const byMine = await request(app)
+        .get('/api/produce/mine?crop=beet&maxPrice=65&harvestFrom=2027-04-01&harvestTo=2027-04-30&status=AVAILABLE')
+        .set('Authorization', `Bearer ${farmerToken}`);
+      expect(byMine.status).toBe(200);
+      expect(byMine.body.data.produce.some((p: any) => p.id === prodBId)).toBe(true);
+      expect(byMine.body.data.produce.some((p: any) => p.id === prodAId)).toBe(false);
+
+      const badNum = await request(app)
+        .get('/api/produce?maxPrice=invalid')
+        .set('Authorization', `Bearer ${buyer1Token}`);
+      expect(badNum.status).toBe(400);
+
+      const badDate = await request(app)
+        .get('/api/produce?harvestDate=not-a-date')
+        .set('Authorization', `Bearer ${buyer1Token}`);
+      expect(badDate.status).toBe(400);
+    });
+
+    it('blocks deleting or marking SOLD produce when active orders exist, and labels /api/matches as prototype', async () => {
+      const oRes = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${buyer1Token}`)
+        .send({ produceId: prodAId, quantity: 10 });
+      expect(oRes.status).toBe(201);
+      activeOrderId = oRes.body.data.order.id;
+      createdOrderIds.push(activeOrderId);
+
+      const delRes = await request(app)
+        .delete(`/api/produce/${prodAId}`)
+        .set('Authorization', `Bearer ${farmerToken}`);
+      expect(delRes.status).toBe(400);
+
+      const soldRes = await request(app)
+        .patch(`/api/produce/${prodAId}`)
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ status: 'SOLD' });
+      expect(soldRes.status).toBe(400);
+
+      const matchRes = await request(app)
+        .get('/api/matches')
+        .set('Authorization', `Bearer ${buyer2Token}`);
+      expect(matchRes.status).toBe(200);
+      expect(matchRes.body.data.matchingType).toBe('SIMULATED_DETERMINISTIC_PROTOTYPE');
+      expect(matchRes.body.message).toContain('Prototype');
     });
   });
 });

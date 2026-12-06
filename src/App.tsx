@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3, Box, Check, ClipboardList, Leaf,
   LineChart, LogOut, Menu, ScanLine, ShoppingCart,
@@ -16,7 +17,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 
 import { DashboardView } from './components/views/DashboardView';
 import { ProduceView } from './components/views/ProduceView';
-import { FindProduceView } from './components/views/FindProduceView';
+import { FindProduceView, ProduceFilterValues } from './components/views/FindProduceView';
 import { MatchesView } from './components/views/MatchesView';
 import { OrdersView } from './components/views/OrdersView';
 import { EscrowLedgerView } from './components/views/EscrowLedgerView';
@@ -24,14 +25,49 @@ import { ForecastView } from './components/views/ForecastView';
 import { PriceView } from './components/views/PriceView';
 import { QualityView } from './components/views/QualityView';
 
-const nav: Record<Role, string[]> = {
-  FARMER: ['Dashboard', 'My Produce', 'Market Demand (Matches)', 'Orders & Tracking', 'AI Forecast', 'Price Intelligence', 'Quality Check'],
-  FPO: ['Dashboard', 'My Produce', 'Market Demand (Matches)', 'Orders & Tracking', 'AI Forecast', 'Price Intelligence', 'Quality Check'],
-  BUYER: ['Dashboard', 'Find Produce', 'Requirements & Matches', 'Orders & Tracking', 'Price Intelligence'],
-  ADMIN: ['Dashboard', 'All Orders', 'Matches', 'Escrow Ledger', 'Demand & Forecast', 'Price Intelligence', 'Quality Check']
+interface NavItem {
+  label: string;
+  path: string;
+}
+
+const NAV_BY_ROLE: Record<Role, NavItem[]> = {
+  FARMER: [
+    { label: 'Dashboard', path: '/dashboard' },
+    { label: 'My Produce', path: '/produce' },
+    { label: 'Market Demand (Matches)', path: '/matches' },
+    { label: 'Orders & Tracking', path: '/orders' },
+    { label: 'AI Forecast', path: '/forecast' },
+    { label: 'Price Intelligence', path: '/price' },
+    { label: 'Quality Check', path: '/quality' },
+  ],
+  FPO: [
+    { label: 'Dashboard', path: '/dashboard' },
+    { label: 'My Produce', path: '/produce' },
+    { label: 'Market Demand (Matches)', path: '/matches' },
+    { label: 'Orders & Tracking', path: '/orders' },
+    { label: 'AI Forecast', path: '/forecast' },
+    { label: 'Price Intelligence', path: '/price' },
+    { label: 'Quality Check', path: '/quality' },
+  ],
+  BUYER: [
+    { label: 'Dashboard', path: '/dashboard' },
+    { label: 'Find Produce', path: '/find-produce' },
+    { label: 'Requirements & Matches', path: '/matches' },
+    { label: 'Orders & Tracking', path: '/orders' },
+    { label: 'Price Intelligence', path: '/price' },
+  ],
+  ADMIN: [
+    { label: 'Dashboard', path: '/dashboard' },
+    { label: 'All Orders', path: '/orders' },
+    { label: 'Matches', path: '/matches' },
+    { label: 'Escrow Ledger', path: '/escrow' },
+    { label: 'Demand & Forecast', path: '/forecast' },
+    { label: 'Price Intelligence', path: '/price' },
+    { label: 'Quality Check', path: '/quality' },
+  ],
 };
 
-const icons: Record<string, any> = {
+const icons: Record<string, typeof Box> = {
   Dashboard: BarChart3,
   'My Produce': Sprout,
   'Find Produce': ShoppingCart,
@@ -44,33 +80,42 @@ const icons: Record<string, any> = {
   'AI Forecast': LineChart,
   'Demand & Forecast': LineChart,
   'Quality Check': ScanLine,
-  'Price Intelligence': LineChart
+  'Price Intelligence': LineChart,
 };
 
-function pageToSlug(page: string): string {
-  return page.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+function RoleRoute({
+  userRole,
+  allowedRoles,
+  children,
+}: {
+  userRole: Role;
+  allowedRoles: Role[];
+  children: React.ReactElement;
+}) {
+  if (!allowedRoles.includes(userRole)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
 }
 
-function slugToPage(slug: string, role: Role): string {
-  const allowed = nav[role] || ['Dashboard'];
-  const found = allowed.find(item => pageToSlug(item) === slug);
-  return found || 'Dashboard';
-}
-
-function DashboardApp({
+function DashboardShell({
   user,
-  page,
-  setPage,
-  logout
+  logout,
 }: {
   user: User;
-  page: string;
-  setPage: (s: string) => void;
   logout: () => void;
 }) {
   const role: Role = user.role;
+  const navigate = useNavigate();
+  const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
-  const title = page === 'Dashboard' ? `${role} Dashboard` : page;
+
+  const navItems = NAV_BY_ROLE[role] || NAV_BY_ROLE.FARMER;
+  const activeNav = navItems.find(item => item.path === location.pathname);
+  const title =
+    !activeNav || activeNav.path === '/dashboard'
+      ? `${role} Dashboard`
+      : activeNav.label;
 
   // Global UI State
   const [loading, setLoading] = useState(false);
@@ -95,6 +140,8 @@ function DashboardApp({
     action: () => Promise<void>;
   } | null>(null);
 
+  const produceReqIdRef = useRef(0);
+
   // Fetch Helpers
   const fetchProduceMine = useCallback(async () => {
     try {
@@ -105,12 +152,27 @@ function DashboardApp({
     }
   }, []);
 
-  const fetchProduceAll = useCallback(async () => {
+  const fetchProduceAll = useCallback(async (filters?: ProduceFilterValues) => {
+    const reqId = ++produceReqIdRef.current;
     try {
-      const res = await apiFetch('/produce');
-      setAllProduce(res.data.produce || []);
+      const params = new URLSearchParams();
+      if (filters) {
+        if (filters.crop.trim()) params.set('crop', filters.crop.trim());
+        if (filters.location.trim()) params.set('location', filters.location.trim());
+        if (filters.grade && filters.grade !== 'ALL') params.set('grade', filters.grade);
+        if (filters.minQuantity.trim()) params.set('minQuantity', filters.minQuantity.trim());
+        if (filters.maxPrice.trim()) params.set('maxPrice', filters.maxPrice.trim());
+        if (filters.harvestDate) params.set('harvestDate', filters.harvestDate);
+      }
+      const qs = params.toString();
+      const res = await apiFetch(qs ? `/produce?${qs}` : '/produce');
+      if (reqId === produceReqIdRef.current) {
+        setAllProduce(res.data.produce || []);
+      }
     } catch (e: any) {
-      setErrorMsg(e.message);
+      if (reqId === produceReqIdRef.current) {
+        setErrorMsg(e.message);
+      }
     }
   }, []);
 
@@ -151,7 +213,7 @@ function DashboardApp({
     }
   }, []);
 
-  // Load role-relevant data once on mount/role change instead of hammering APIs on every tab click
+  // Load role-relevant data once on mount/role change
   useEffect(() => {
     if (role === 'FARMER' || role === 'FPO') {
       fetchProduceMine();
@@ -170,15 +232,13 @@ function DashboardApp({
     }
   }, [role, fetchProduceMine, fetchProduceAll, fetchReqsMine, fetchMatches, fetchOrders, fetchEscrowLedger]);
 
-  // Refresh dynamic views when explicitly navigated to by user (without clearing notification banners)
-  const navigateTo = (nextPage: string, preserveBanner = false) => {
+  const navigateTo = (path: string, preserveBanner = false) => {
     if (!preserveBanner) {
       setErrorMsg('');
       setSuccessMsg('');
     }
-    setPage(nextPage);
     setMenuOpen(false);
-    window.location.hash = `#/${pageToSlug(nextPage)}`;
+    navigate(path);
   };
 
   // Handlers
@@ -269,7 +329,7 @@ function DashboardApp({
       formEl.reset();
       setSuccessMsg('Requirement posted! Matching produce updated.');
       await Promise.all([fetchReqsMine(), fetchMatches()]);
-      navigateTo('Requirements & Matches', true);
+      navigateTo('/matches', true);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -293,7 +353,7 @@ function DashboardApp({
       setSuccessMsg(`Order placed successfully for ${quantity} kg!`);
       setBuyingProduce(null);
       await Promise.all([fetchOrders(), fetchProduceAll(), fetchReqsMine(), fetchMatches()]);
-      navigateTo('Orders & Tracking', true);
+      navigateTo('/orders', true);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -352,84 +412,17 @@ function DashboardApp({
     });
   };
 
-  // Page Routing Switch
-  let pageContent: React.ReactNode;
-  if (page === 'Dashboard') {
-    pageContent = (
-      <DashboardView
-        role={role}
-        myProduce={myProduce}
-        allProduce={allProduce}
-        myReqs={myReqs}
-        matches={matches}
-        orders={orders}
-        escrowEntries={escrowEntries}
-      />
-    );
-  } else if (page === 'My Produce') {
-    pageContent = (
-      <ProduceView
-        user={user}
-        myProduce={myProduce}
-        loading={loading}
-        onSubmit={handleProduceSubmit}
-        onEdit={p => setEditingProduce(p)}
-        onDelete={handleDeleteProduce}
-      />
-    );
-  } else if (page === 'Find Produce') {
-    pageContent = (
-      <FindProduceView
-        allProduce={allProduce}
-        onSelectProduce={p => setBuyingProduce(p)}
-      />
-    );
-  } else if (page === 'Requirements & Matches' || page === 'Matches' || page === 'Market Demand (Matches)') {
-    pageContent = (
-      <MatchesView
-        role={role}
-        matches={matches}
-        myReqs={myReqs}
-        loading={loading}
-        onReqSubmit={handleReqSubmit}
-        onPurchaseMatch={(prodId, reqId, qty) => handlePlaceOrder(prodId, reqId, qty)}
-      />
-    );
-  } else if (page === 'Orders & Tracking' || page === 'All Orders') {
-    pageContent = (
-      <OrdersView
-        orders={orders}
-        role={role}
-        loading={loading}
-        onAdvanceStatus={handleAdvanceStatus}
-        onCancelOrder={handleCancelOrder}
-        onEscrowReleased={() => {
-          fetchOrders();
-          if (role === 'ADMIN') fetchEscrowLedger();
-        }}
-      />
-    );
-  } else if (page === 'Escrow Ledger') {
-    pageContent = <EscrowLedgerView escrowEntries={escrowEntries} />;
-  } else if (page === 'Price Intelligence') {
-    pageContent = <PriceView />;
-  } else if (page === 'AI Forecast' || page === 'Demand & Forecast') {
-    pageContent = <ForecastView />;
-  } else if (page === 'Quality Check') {
-    pageContent = <QualityView onError={msg => setErrorMsg(msg)} />;
-  } else {
-    pageContent = (
-      <DashboardView
-        role={role}
-        myProduce={myProduce}
-        allProduce={allProduce}
-        myReqs={myReqs}
-        matches={matches}
-        orders={orders}
-        escrowEntries={escrowEntries}
-      />
-    );
-  }
+  const dashboardElement = (
+    <DashboardView
+      role={role}
+      myProduce={myProduce}
+      allProduce={allProduce}
+      myReqs={myReqs}
+      matches={matches}
+      orders={orders}
+      escrowEntries={escrowEntries}
+    />
+  );
 
   return (
     <div className="shell">
@@ -446,17 +439,18 @@ function DashboardApp({
         </div>
 
         <nav aria-label="Main navigation">
-          {nav[role]?.map(item => {
-            const Icon = icons[item] || Box;
+          {navItems.map(item => {
+            const Icon = icons[item.label] || Box;
+            const isActive = location.pathname === item.path;
             return (
               <button
-                key={item}
+                key={item.path}
                 type="button"
-                className={`sideitem ${page === item ? 'active' : ''}`}
-                onClick={() => navigateTo(item)}
+                className={`sideitem ${isActive ? 'active' : ''}`}
+                onClick={() => navigateTo(item.path)}
               >
                 <Icon size={17} />
-                <span>{item}</span>
+                <span>{item.label}</span>
               </button>
             );
           })}
@@ -512,8 +506,103 @@ function DashboardApp({
           </div>
         )}
 
-        {/* Dynamic Page Content */}
-        {pageContent}
+        {/* Role-Guarded Route Content */}
+        <Routes>
+          <Route path="/dashboard" element={dashboardElement} />
+          <Route
+            path="/produce"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO']}>
+                <ProduceView
+                  user={user}
+                  myProduce={myProduce}
+                  loading={loading}
+                  onSubmit={handleProduceSubmit}
+                  onEdit={p => setEditingProduce(p)}
+                  onDelete={handleDeleteProduce}
+                />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/find-produce"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['BUYER']}>
+                <FindProduceView
+                  allProduce={allProduce}
+                  onSelectProduce={p => setBuyingProduce(p)}
+                  onFilterProduce={fetchProduceAll}
+                />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/matches"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'ADMIN']}>
+                <MatchesView
+                  role={role}
+                  matches={matches}
+                  myReqs={myReqs}
+                  loading={loading}
+                  onReqSubmit={handleReqSubmit}
+                  onPurchaseMatch={(prodId, reqId, qty) => handlePlaceOrder(prodId, reqId, qty)}
+                />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/orders"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'ADMIN']}>
+                <OrdersView
+                  orders={orders}
+                  role={role}
+                  loading={loading}
+                  onAdvanceStatus={handleAdvanceStatus}
+                  onCancelOrder={handleCancelOrder}
+                  onEscrowReleased={() => {
+                    fetchOrders();
+                    if (role === 'ADMIN') fetchEscrowLedger();
+                  }}
+                />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/escrow"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <EscrowLedgerView escrowEntries={escrowEntries} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/price"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'ADMIN']}>
+                <PriceView />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/forecast"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'ADMIN']}>
+                <ForecastView />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/quality"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'ADMIN']}>
+                <QualityView onError={msg => setErrorMsg(msg)} />
+              </RoleRoute>
+            }
+          />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
 
         {/* Edit Produce Modal */}
         {editingProduce && (
@@ -555,74 +644,55 @@ function DashboardApp({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<'landing' | 'login' | 'app' | 'loading'>('loading');
+  const navigate = useNavigate();
   const [user, setUser] = useState<User | null>(null);
-  const [page, setPage] = useState('Dashboard');
+  const [checkingAuth, setCheckingAuth] = useState<boolean>(() => Boolean(getToken()));
   const [authNotice, setAuthNotice] = useState('');
 
   const handleLogout = useCallback(() => {
     clearToken();
-    setUser(null);
-    setAuthNotice('');
-    setScreen('landing');
-    setPage('Dashboard');
-    window.location.hash = '';
-  }, []);
+    React.startTransition(() => {
+      setAuthNotice('');
+      setUser(null);
+      navigate('/', { replace: true });
+    });
+  }, [navigate]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
       clearToken();
-      setUser(null);
-      setPage('Dashboard');
-      setAuthNotice('Your session expired or is invalid. Please sign in again.');
-      setScreen('login');
-      window.location.hash = '#/login';
+      React.startTransition(() => {
+        setUser(null);
+        setAuthNotice('Your session expired or is invalid. Please sign in again.');
+        navigate('/login', { replace: true });
+      });
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     const token = getToken();
-    if (token) {
-      apiFetch('/auth/me')
-        .then(res => {
-          const me: User = res.data.user;
-          setUser(me);
-          setAuthNotice('');
-          const hashSlug = window.location.hash.replace(/^#\/?/, '');
-          const initialPage = hashSlug ? slugToPage(hashSlug, me.role) : 'Dashboard';
-          setPage(initialPage);
-          window.location.hash = `#/${pageToSlug(initialPage)}`;
-          setScreen('app');
-        })
-        .catch(() => {
-          clearToken();
-          setScreen(window.location.hash === '#/login' ? 'login' : 'landing');
-        });
-    } else if (window.location.hash === '#/login') {
-      setScreen('login');
-    } else {
-      setScreen('landing');
+    if (!token) {
+      setCheckingAuth(false);
+      return;
     }
+
+    apiFetch('/auth/me')
+      .then(res => {
+        setUser(res.data.user);
+        setAuthNotice('');
+      })
+      .catch(() => {
+        // Unauthorized handler redirects to /login with authNotice; ensure clean state
+        clearToken();
+        setUser(null);
+      })
+      .finally(() => {
+        setCheckingAuth(false);
+      });
   }, []);
 
-  // Sync browser Back/Forward with URL hash
-  useEffect(() => {
-    const onHashChange = () => {
-      const slug = window.location.hash.replace(/^#\/?/, '');
-      if (user) {
-        setPage(slug ? slugToPage(slug, user.role) : 'Dashboard');
-      } else if (slug === 'login') {
-        setScreen('login');
-      } else if (slug === '') {
-        setScreen('landing');
-      }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [user]);
-
-  if (screen === 'loading') {
+  if (checkingAuth) {
     return (
       <div style={{ display: 'grid', height: '100vh', placeItems: 'center', fontFamily: 'DM Sans, sans-serif' }}>
         <div style={{ textAlign: 'center' }}>
@@ -633,39 +703,52 @@ export default function App() {
     );
   }
 
-  if (screen === 'landing') {
-    return (
-      <Landing
-        go={() => {
-          setAuthNotice('');
-          setScreen('login');
-          window.location.hash = '#/login';
-        }}
-      />
-    );
-  }
-
-  if (screen === 'login') {
-    return (
-      <Auth
-        initialNotice={authNotice}
-        enter={u => {
-          setAuthNotice('');
-          setUser(u);
-          setPage('Dashboard');
-          window.location.hash = '#/dashboard';
-          setScreen('app');
-        }}
-      />
-    );
-  }
-
   return (
-    <DashboardApp
-      user={user!}
-      page={page}
-      setPage={setPage}
-      logout={handleLogout}
-    />
+    <Routes>
+      <Route
+        path="/"
+        element={
+          user ? (
+            <Navigate to="/dashboard" replace />
+          ) : (
+            <Landing
+              go={() => {
+                setAuthNotice('');
+                navigate('/login');
+              }}
+            />
+          )
+        }
+      />
+      <Route
+        path="/login"
+        element={
+          user ? (
+            <Navigate to="/dashboard" replace />
+          ) : (
+            <Auth
+              initialNotice={authNotice}
+              enter={u => {
+                React.startTransition(() => {
+                  setAuthNotice('');
+                  setUser(u);
+                  navigate('/dashboard', { replace: true });
+                });
+              }}
+            />
+          )
+        }
+      />
+      <Route
+        path="/*"
+        element={
+          user ? (
+            <DashboardShell user={user} logout={handleLogout} />
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+    </Routes>
   );
 }

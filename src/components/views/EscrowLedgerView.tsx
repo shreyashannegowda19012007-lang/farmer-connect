@@ -8,10 +8,15 @@ export function EscrowLedgerView({
   return (
     <section>
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <h3>Simulated Escrow Ledger Audit Trail</h3>
-            <p className="muted">Append-only double-entry style simulated internal accounting ledger.</p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0 }}>Simulated Escrow Ledger Audit Trail</h3>
+              <span className="demo">SIMULATION ONLY · NO REAL FUNDS</span>
+            </div>
+            <p className="muted" style={{ marginTop: 6 }}>
+              Append-only double-entry style simulated internal accounting ledger. No real banking rails or fiat funds are held or transferred.
+            </p>
           </div>
           <span className="badge green">{escrowEntries.length} Ledger Records</span>
         </div>

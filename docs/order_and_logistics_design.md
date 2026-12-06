@@ -27,14 +27,14 @@ The lifecycle of an order strictly follows these allowed transitions:
 - Manual creation of events is currently disabled to prevent users from forging dispatch or delivery records outside the state machine.
 
 ## 5. Matching Engine (`/api/matches`)
-- Provides deterministic matching of a Buyer's open `Requirements` against currently `AVAILABLE` `Produce`.
-- Matches are based on exact crop matching and quality grade.
+- Provides deterministic prototype matching of a Buyer's open `Requirements` against currently `AVAILABLE` `Produce`.
+- Matches are based on case-insensitive crop matching and normalized quality grades (e.g., `"Grade A"` matches `"A"`).
 - The matching endpoint does not automatically create orders; it strictly serves as a discovery tool for the buyer UI.
 
 ## 6. Access Control and Ownership
 - **Visibility:** Buyers only see orders where they are the `buyerId`. Suppliers only see orders where they are the `supplierId`.
-- **Modification:** Users can only change the status of an order they are involved in.
-- **Admin:** `ADMIN` roles can view all orders and override statuses without state machine constraints if required.
+- **Modification:** Users can only change the status of an order they are involved in (Buyers can confirm delivery `IN_TRANSIT → DELIVERED` or cancel `PENDING`/`CONFIRMED`; Suppliers can advance `PENDING → IN_TRANSIT` and cancel before `IN_TRANSIT`).
+- **Admin:** `ADMIN` roles can view all orders and advance pre-terminal statuses, while strictly respecting `ALLOWED_TRANSITIONS` (`DELIVERED` and `CANCELLED` terminal states cannot be reopened).
 
 ## 7. SQLite Limitations
 - SQLite's default transaction isolation level provides serialization, which effectively locks the database for write concurrency. This prevents the classic "overselling" race condition. However, for a high-throughput production environment, PostgreSQL with explicit row-level locking (`SELECT ... FOR UPDATE`) is recommended to ensure robust inventory decrementing without locking the entire database.

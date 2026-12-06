@@ -52,7 +52,7 @@ export function ChatAssistant() {
       </button>
       <div className={`chatbody ${mobileChatOpen ? 'open' : ''}`}>
         <div className="bubble">
-          Ask about crop prices, escrow settlement, transport routes, or quality grading.
+          Ask about crop prices, escrow settlement, transport routes, or quality grading. (Simulated prototype responses only — no live AI or real transactions.)
         </div>
         {chatHistory.map((msg, i) => (
           <div key={`${i}-${msg.slice(0, 12)}`} className="bubble">

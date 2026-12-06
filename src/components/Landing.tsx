@@ -69,9 +69,9 @@ export function Landing({ go }: { go: () => void }) {
         ))}
       </div>
       <section className="section">
-        <div className="eyebrow">End-to-End Coordination</div>
+        <div className="eyebrow">End-to-End Coordination · Prototype Simulation</div>
         <h2>Direct trading without middlemen opacity.</h2>
-        <p className="muted">Empowering every participant in the agricultural supply chain.</p>
+        <p className="muted">Empowering every participant in the agricultural supply chain with simulated AI analytics, deterministic matching, and internal escrow ledger workflows (no real funds handled).</p>
         <div className="capabilities">
           {caps.map(([title, Icon]) => (
             <div className="cap" key={title}>

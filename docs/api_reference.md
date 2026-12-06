@@ -126,12 +126,14 @@ Retrieves the profile of the currently authenticated user.
 - **Method:** `GET`
 - **Auth required:** Yes
 - **Roles:** Any (returns `AVAILABLE` items with `quantity > 0`)
+- **Optional Query Filters:** `crop`, `location`, `grade` / `qualityGrade`, `minQuantity` / `quantity`, `maxPrice` / `price`, `harvestDate`, `harvestFrom`, `harvestTo`
 
 ### 2. Get My Produce
 - **URL:** `/produce/mine`
 - **Method:** `GET`
 - **Auth required:** Yes
 - **Roles:** `FARMER`, `FPO`
+- **Optional Query Filters:** Same filters as `GET /produce`, plus `status` (`AVAILABLE`, `COMMITTED`, `SOLD`)
 
 ### 3. Get Specific Produce
 - **URL:** `/produce/:id`
@@ -297,7 +299,7 @@ Retrieves the profile of the currently authenticated user.
 - **Method:** `GET`
 - **Auth required:** Yes
 - **Roles:** `BUYER`, `FARMER`, `FPO`, `ADMIN`
-- **Response:**
+- **Response:** Includes `matchingType: "SIMULATED_DETERMINISTIC_PROTOTYPE"` and `prototypeNotice`:
   - `BUYER`: Matches the buyer's open requirements against available produce (`matchedProduce`).
   - `ADMIN`: Matches all open requirements against available produce (`matchedProduce`).
   - `FARMER` / `FPO`: Matches the supplier's available produce against open buyer requirements (`matchedRequirements`).

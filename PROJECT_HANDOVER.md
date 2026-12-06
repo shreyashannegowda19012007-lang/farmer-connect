@@ -14,7 +14,7 @@ The application is structurally complete across the core supply-chain workflows,
 - **Core State Machines**: `orders.ts` enforces role-guarded fulfillment transitions (`PENDING` → `CONFIRMED` → `PROCESSING` → `PICKUP` → `IN_TRANSIT` → `DELIVERED` / `CANCELLED`).
 - **Data Integrity / Concurrency**: Order placement atomically deducts produce inventory and fulfills linked requirements inside `prisma.$transaction`, and cancellation restocks inventory, restores linked requirements, and settles/refunds payments and escrow.
 - **Escrow Accounting**: An append-only double-entry style simulated ledger exists in `escrowService.ts`, using `@unique` idempotency keys and `(paymentId, entryType)` constraints to prevent duplicate locks, releases, or cancellation entries.
-- **Automated Testing**: 63 Vitest integration and unit tests verify auth, RBAC, validation, idempotency, order workflows, and production guards against an isolated `test.db`.
+- **Automated Testing & CI**: 68 Vitest integration and unit tests across 8 files (`server/`) plus 5 exhaustive Playwright E2E browser suites (`e2e/`) verified in `.github/workflows/ci.yml`.
 
 ### Incomplete / Prototype Functionality
 - **Financial APIs**: There is no Stripe or Razorpay integration. `payments.ts` and `mockPaymentProvider.ts` simulate payment intents and dev-only webhook outcomes.

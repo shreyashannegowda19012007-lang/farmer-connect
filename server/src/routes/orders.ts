@@ -399,7 +399,7 @@ router.get('/:id/payment', authenticate, async (req, res) => {
 
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { payments: { orderBy: { createdAt: 'desc' } } }
+      include: { payments: { orderBy: [{ createdAt: 'desc' }, { updatedAt: 'desc' }] } }
     });
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found' });

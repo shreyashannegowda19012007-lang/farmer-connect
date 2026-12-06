@@ -15,7 +15,8 @@ This document summarizes the implemented workflows and role permissions across t
 - Emails are trimmed and lowercased; passwords are hashed with `bcrypt` and validated (`>= 8` chars); JWTs expire in 24h.
 
 ### Produce Management (`/api/produce`, `/api/produce/mine`)
-- Farmers/FPOs create, edit (`PATCH`), and delete (`DELETE`) produce batches. Deletion is blocked if linked orders exist.
+- Farmers/FPOs create, filter, edit (`PATCH`), and delete (`DELETE`) produce batches. Deletion and marking `SOLD` are blocked if active linked orders exist.
+- Buyers filter available produce by crop, location, grade, minimum quantity, maximum price, and harvest date.
 
 ### Requirements & Matching (`/api/requirements`, `/api/matches`)
 - Buyers post crop requirements (`OPEN`), isolated from other buyers.

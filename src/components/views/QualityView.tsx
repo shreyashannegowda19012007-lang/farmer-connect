@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { KPI } from '../KPI';
 
 export function QualityView({
@@ -8,15 +8,30 @@ export function QualityView({
 }) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [qaAnalyzed, setQaAnalyzed] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleClear = () => {
+    setSelectedFile(null);
+    setQaAnalyzed(false);
+    onError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   return (
     <section className="grid2">
       <div className="card">
-        <h3>Computer Vision Quality Grading</h3>
-        <p className="muted">Upload crop photo for simulated AI defect detection and grade classification.</p>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0 }}>Computer Vision Quality Grading</h3>
+          <span className="demo">PROTOTYPE · SIMULATED AI</span>
+        </div>
+        <p className="muted">Upload crop photo for simulated AI defect detection and grade classification (no live ML model).</p>
         <div className="field" style={{ marginTop: 12 }}>
-          <label style={{ marginBottom: 8 }}>Produce Image</label>
+          <label htmlFor="quality-file-input" style={{ marginBottom: 8 }}>Produce Image</label>
           <input
+            id="quality-file-input"
+            ref={fileInputRef}
             type="file"
             accept="image/*"
             onChange={e => {
@@ -27,20 +42,26 @@ export function QualityView({
             }}
           />
         </div>
-        <button
-          type="button"
-          className="btn"
-          style={{ marginTop: 18 }}
-          onClick={() => {
-            if (!selectedFile) onError('Please choose an image file first.');
-            else {
-              onError('');
-              setQaAnalyzed(true);
-            }
-          }}
-        >
-          Analyze Produce
-        </button>
+        <div style={{ display: 'flex', gap: 8, marginTop: 18, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              if (!selectedFile) onError('Please choose an image file first.');
+              else {
+                onError('');
+                setQaAnalyzed(true);
+              }
+            }}
+          >
+            Analyze Produce
+          </button>
+          {selectedFile && (
+            <button type="button" className="btn light" onClick={handleClear}>
+              Clear File
+            </button>
+          )}
+        </div>
       </div>
       {qaAnalyzed && selectedFile && (
         <div className="card">

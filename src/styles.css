@@ -711,7 +711,7 @@ select:focus-visible {
     z-index: 99;
   }
   .content {
-    padding: 18px 18px 84px;
+    padding: 18px 18px 96px;
   }
   .hero {
     padding-top: 55px;

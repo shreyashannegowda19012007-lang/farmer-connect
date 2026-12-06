@@ -21,19 +21,22 @@ export function MatchesView({
   return (
     <section className={role === 'BUYER' ? 'grid2' : undefined}>
       <div className="card">
-        <h3>
-          {role === 'BUYER'
-            ? 'Smart Requirement Matches'
-            : role === 'ADMIN'
-              ? 'Platform Requirement Matches'
-              : 'Market Demand for Your Crops'}
-        </h3>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+          <h3 style={{ margin: 0 }}>
+            {role === 'BUYER'
+              ? 'Requirement Matches'
+              : role === 'ADMIN'
+                ? 'Platform Requirement Matches'
+                : 'Market Demand for Your Crops'}
+          </h3>
+          <span className="demo">DETERMINISTIC PROTOTYPE MATCHING</span>
+        </div>
         <p className="muted">
           {role === 'BUYER'
-            ? 'Produce listings algorithmically matching your open procurement requirements.'
+            ? 'Deterministic prototype matching (case-insensitive crop & normalized quality grade) pairing your open requirements with available produce.'
             : role === 'ADMIN'
-              ? 'All open buyer requirements paired against available supplier produce.'
-              : 'Open commercial buyer requirements matched against your available crops.'}
+              ? 'Deterministic prototype matching pairing all open buyer requirements against available supplier produce.'
+              : 'Deterministic prototype matching pairing open commercial buyer requirements against your available crops.'}
         </p>
 
         {matches.length === 0 ? (
@@ -87,7 +90,7 @@ export function MatchesView({
                             onClick={() => onPurchaseMatch(p.produceId, m.requirementId!, orderQty)}
                             disabled={loading}
                           >
-                            Purchase Match ({orderQty} kg)
+                            Accept Match ({orderQty} kg)
                           </button>
                         )}
                       </div>
@@ -117,7 +120,7 @@ export function MatchesView({
                         <b>Buyer: {r.buyerName}</b><br />
                         <span className="muted">Demands: {r.requestedQuantity} kg to {r.deliveryLocation}</span>
                       </div>
-                      <span className="badge green">Match Confirmed</span>
+                      <span className="badge green">Deterministic Match</span>
                     </div>
                   ))
                 ) : (

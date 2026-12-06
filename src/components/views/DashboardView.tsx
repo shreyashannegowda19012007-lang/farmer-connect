@@ -46,9 +46,9 @@ export function DashboardView({
             <KPI label="Escrow Ledger Entries" value={escrowEntries.length.toString()} trend="Auditable" />
             <KPI label="Active Listings" value={allProduce.length.toString()} trend="Suppliers" />
             <KPI
-              label="Escrow Secured Value"
-              value={`₹${(escrowEntries.reduce((acc, e) => acc + (e.amount || 0), 0) / 100).toLocaleString()}`}
-              trend="Simulated"
+              label="Escrow Held Value"
+              value={`₹${(escrowEntries.reduce((acc, e) => acc + (e.direction === 'CREDIT' ? e.amount : -e.amount), 0) / 100).toLocaleString()}`}
+              trend="Simulated Net Held"
             />
           </>
         )}
@@ -67,7 +67,10 @@ export function DashboardView({
           </div>
         </section>
         <section className="card">
-          <h3>Market Demand Trend · Prototype</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h3>{role === 'ADMIN' ? 'Platform Oversight & Demand Trend' : 'Market Demand Trend · Prototype'}</h3>
+            <span className="demo">{role === 'ADMIN' ? 'PARTLY MOCK / SIMULATED ANALYTICS' : 'SIMULATION'}</span>
+          </div>
           <div className="chart">
             <Chart />
           </div>

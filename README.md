@@ -9,7 +9,7 @@ Farmer Connect is a full-stack agricultural supply chain platform connecting loc
 ## 🚀 Features
 
 - **Role-Based Access**: Specialized dashboards for Farmers, FPOs, Buyers, and Admins.
-- **Produce Management**: Farmers and FPOs can list, edit, and manage harvest inventory.
+- **Produce Management**: Farmers and FPOs can list, filter, edit, and manage harvest inventory (Buyers filter marketplace produce by crop, location, grade, quantity, price, and harvest date).
 - **Demand Requirements**: Buyers can post specific crop procurement requirements with automatic fulfillment tracking on matched orders.
 - **Deterministic Demand Matching**: Case-insensitive crop and normalized grade matching pairs available produce with open buyer requirements.
 - **Logistics & Traceability**: Strict role-enforced state machine tracking orders from `PENDING` to `DELIVERED`, with full `OrderEvent` audit timelines.
@@ -36,7 +36,7 @@ farmer-connect-main/
 ├── PROJECT_HANDOVER.md        # Architectural handover notes
 ├── package.json               # Root frontend package
 ├── src/                       # React frontend source code
-│   ├── App.tsx                # Application shell, hash routing, and state orchestration
+│   ├── App.tsx                # Application shell, react-router-dom route guards, and state orchestration
 │   ├── components/            # Auth, Landing, Modals, Payment/Escrow widgets, Charts
 │   ├── components/views/      # Role-specific dashboard and feature views
 │   ├── lib/api.ts             # Centralized API fetch wrapper with 401 session handling
@@ -113,12 +113,19 @@ npm run dev
 ```
 Navigate to `http://localhost:5173`.
 
-### 5. Running Tests & Builds
-To run the automated Vitest integration tests:
+### 5. Running Tests, CI & Builds
+To run the automated Vitest backend integration tests (8 files, 68 tests):
 ```bash
 cd server
 npm test
 ```
+
+To run the full Playwright end-to-end browser verification suite (5 suites):
+```bash
+npm run test:e2e
+```
+
+GitHub Actions CI (`.github/workflows/ci.yml`) automatically runs frontend/backend `tsc --noEmit`, production builds, `prisma migrate deploy`, `npm run seed`, Vitest backend tests, and Playwright E2E tests on pushes and pull requests to `main`.
 
 To build for production:
 ```bash
