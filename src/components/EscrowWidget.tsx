@@ -20,13 +20,23 @@ export function EscrowWidget({
 
   const refreshEscrow = () => {
     apiFetch(`/orders/${order.id}/escrow`)
-      .then(res => setEscrow(res.data.escrowEntries?.[0] || null))
+      .then(res => {
+        const entries: EscrowEntry[] = res.data.escrowEntries || [];
+        const terminal =
+          entries.find(e => e.entryType === 'ESCROW_RELEASED') ||
+          entries.find(e => e.entryType === 'ESCROW_CANCELLED') ||
+          entries[0] ||
+          null;
+        setEscrow(terminal);
+      })
       .catch(() => setEscrow(null));
   };
 
   useEffect(() => {
+    setEscError('');
+    setSuccessNote('');
     refreshEscrow();
-  }, [order.id]);
+  }, [order.id, order.status, payment.status]);
 
   const handleLockEscrow = async () => {
     try {
@@ -65,7 +75,8 @@ export function EscrowWidget({
     }
   };
 
-  if (!payment || payment.status !== 'CAPTURED') return null;
+  // Show when payment is captured OR when an escrow ledger entry (such as ESCROW_CANCELLED) already exists
+  if (!payment || (payment.status !== 'CAPTURED' && !escrow)) return null;
 
   const isDelivered = order.status === 'DELIVERED';
   const isLocked = escrow?.entryType === 'ESCROW_LOCKED';
@@ -74,7 +85,7 @@ export function EscrowWidget({
 
   return (
     <div style={{ marginTop: 12, padding: 12, border: '1px solid #d8e5dc', borderRadius: 8, background: '#f5faf6' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <span className="eyebrow" style={{ fontSize: 11 }}>Internal Escrow Ledger (Simulation)</span>
         {escrow && (
           <span className={`badge ${isReleased ? 'green' : isCancelled ? 'red' : 'blue'}`}>
@@ -93,6 +104,7 @@ export function EscrowWidget({
           </p>
           {role === 'BUYER' && order.status !== 'CANCELLED' && (
             <button
+              type="button"
               className="btn"
               style={{ fontSize: 12, padding: '4px 10px' }}
               onClick={handleLockEscrow}
@@ -104,8 +116,11 @@ export function EscrowWidget({
         </div>
       ) : (
         <div style={{ marginTop: 6, fontSize: 13 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>Secured Amount: <b>₹{(escrow.amount / 100).toFixed(2)}</b> ({escrow.direction})</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span>
+              {isCancelled ? 'Refunded Amount:' : 'Secured Amount:'}{' '}
+              <b>₹{(escrow.amount / 100).toFixed(2)}</b> ({escrow.direction})
+            </span>
             {isLocked && isDelivered && (
               <span className="badge orange">ELIGIBLE FOR RELEASE</span>
             )}
@@ -114,6 +129,7 @@ export function EscrowWidget({
           {role === 'ADMIN' && isLocked && isDelivered && (
             <div style={{ marginTop: 8 }}>
               <button
+                type="button"
                 className="btn"
                 style={{ fontSize: 12, padding: '5px 12px' }}
                 onClick={handleAdminRelease}

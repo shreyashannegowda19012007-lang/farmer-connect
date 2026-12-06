@@ -1,16 +1,16 @@
 # API Reference
 
 ## Base URL
-All API endpoints are relative to `http://localhost:3001/api`
+All API endpoints are relative to `http://localhost:3001/api`.
 
 ## Response Format
 The API uses a consistent JSON response format for all endpoints:
 
 ```json
 {
-  "success": true, // or false
+  "success": true,
   "message": "Optional status message",
-  "data": { ... } // Present on success
+  "data": { ... }
 }
 ```
 
@@ -19,7 +19,7 @@ The API uses a consistent JSON response format for all endpoints:
 ## Authentication Endpoints
 
 ### 1. Register User
-Registers a new user on the platform.
+Registers a new user on the platform (`FARMER`, `FPO`, or `BUYER`) and returns a JWT session token.
 
 - **URL:** `/auth/register`
 - **Method:** `POST`
@@ -30,7 +30,7 @@ Registers a new user on the platform.
     "email": "user@example.com",
     "password": "securepassword",
     "name": "Full Name",
-    "role": "FARMER", // "FARMER" | "FPO" | "BUYER"
+    "role": "FARMER",
     "location": "Optional Location"
   }
   ```
@@ -43,16 +43,25 @@ Registers a new user on the platform.
       "id": "uuid",
       "email": "user@example.com",
       "name": "Full Name",
-      "role": "FARMER"
+      "role": "FARMER",
+      "location": "Optional Location",
+      "token": "eyJhbGciOi...",
+      "user": {
+        "id": "uuid",
+        "email": "user@example.com",
+        "name": "Full Name",
+        "role": "FARMER",
+        "location": "Optional Location"
+      }
     }
   }
   ```
 - **Error Responses:**
-  - `400 Bad Request`: Missing fields, invalid role, or email already in use.
-  - `500 Internal Server Error`: Server errors.
+  - `400 Bad Request`: Invalid fields, invalid role, weak password (<8 chars), or email already in use.
+  - `429 Too Many Requests`: Rate limit exceeded (outside test mode).
 
 ### 2. Login User
-Authenticates a user and returns a JWT.
+Authenticates a user and returns a 24h JWT.
 
 - **URL:** `/auth/login`
 - **Method:** `POST`
@@ -75,13 +84,14 @@ Authenticates a user and returns a JWT.
         "id": "uuid",
         "email": "user@example.com",
         "name": "Full Name",
-        "role": "FARMER"
+        "role": "FARMER",
+        "location": "Location"
       }
     }
   }
   ```
 - **Error Responses:**
-  - `400 Bad Request`: Missing credentials.
+  - `400 Bad Request`: Invalid email or missing password.
   - `401 Unauthorized`: Invalid credentials.
 
 ### 3. Get Current User
@@ -106,9 +116,6 @@ Retrieves the profile of the currently authenticated user.
     }
   }
   ```
-- **Error Responses:**
-  - `401 Unauthorized`: Missing or invalid token.
-  - `404 Not Found`: User no longer exists.
 
 ---
 
@@ -118,7 +125,7 @@ Retrieves the profile of the currently authenticated user.
 - **URL:** `/produce`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Any
+- **Roles:** Any (returns `AVAILABLE` items with `quantity > 0`)
 
 ### 2. Get My Produce
 - **URL:** `/produce/mine`
@@ -159,17 +166,17 @@ Retrieves the profile of the currently authenticated user.
 - **URL:** `/produce/:id`
 - **Method:** `DELETE`
 - **Auth required:** Yes
-- **Roles:** Owner or `ADMIN`
+- **Roles:** Owner or `ADMIN` (blocked if linked orders exist)
 
 ---
 
 ## Requirement Endpoints
 
-### 1. Get All Active Requirements
+### 1. Get Open Requirements
 - **URL:** `/requirements`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Any
+- **Roles:** `FARMER`, `FPO`, `ADMIN` see all `OPEN` requirements; `BUYER` sees only their own `OPEN` requirements.
 
 ### 2. Get My Requirements
 - **URL:** `/requirements/mine`
@@ -181,7 +188,7 @@ Retrieves the profile of the currently authenticated user.
 - **URL:** `/requirements/:id`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Any
+- **Roles:** `FARMER`, `FPO`, `ADMIN`, or owning `BUYER` (`403` if another `BUYER` requests it).
 
 ### 4. Create Requirement
 - **URL:** `/requirements`
@@ -208,23 +215,23 @@ Retrieves the profile of the currently authenticated user.
 - **URL:** `/requirements/:id`
 - **Method:** `DELETE`
 - **Auth required:** Yes
-- **Roles:** Owner or `ADMIN`
+- **Roles:** Owner or `ADMIN` (blocked if linked orders exist)
 
 ---
 
 ## Order Endpoints
 
-### 1. Get All Orders
+### 1. Get Orders
 - **URL:** `/orders`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Any (Users see their own, Admins see all)
+- **Roles:** Any (`ADMIN` sees all orders; others see orders where they are buyer or supplier; includes sorted `events`)
 
 ### 2. Get My Orders
 - **URL:** `/orders/mine`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Any
+- **Roles:** Any (returns orders where authenticated user is buyer or supplier, with `events`)
 
 ### 3. Get Specific Order
 - **URL:** `/orders/:id`
@@ -245,12 +252,13 @@ Retrieves the profile of the currently authenticated user.
     "quantity": 100
   }
   ```
+- **Behavior:** Atomically deducts `Produce.quantity` (marking `SOLD` at 0) and, when `requirementId` is supplied, validates crop/grade/quantity alignment and decrements `Requirement.quantity` (marking `FULFILLED` at 0).
 
 ### 5. Update Order Status
 - **URL:** `/orders/:id/status`
 - **Method:** `PATCH`
 - **Auth required:** Yes
-- **Roles:** Owner or `ADMIN`
+- **Roles:** Owner (`buyerId` or `supplierId`) or `ADMIN`
 - **Request Body:**
   ```json
   {
@@ -259,23 +267,40 @@ Retrieves the profile of the currently authenticated user.
     "location": "Optional location"
   }
   ```
+- **Transition Rules:** Enforces `ALLOWED_TRANSITIONS` for all roles (terminal states `DELIVERED` and `CANCELLED` cannot be reopened). Buyers may only transition `IN_TRANSIT → DELIVERED` or cancel while `PENDING`/`CONFIRMED`. Suppliers cannot mark `DELIVERED` or cancel while `IN_TRANSIT`.
 
 ### 6. Get Order Traceability Events
 - **URL:** `/orders/:id/events`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Owner or `ADMIN`
+- **Roles:** Owner (`buyerId` or `supplierId`) or `ADMIN`
+
+### 7. Get Order Payment
+- **URL:** `/orders/:id/payment`
+- **Method:** `GET`
+- **Auth required:** Yes
+- **Roles:** Owner (`buyerId` or `supplierId`) or `ADMIN`
+- **Response:** Returns `{ payment: Payment | null }`.
+
+### 8. Get Order Escrow Entries
+- **URL:** `/orders/:id/escrow`
+- **Method:** `GET`
+- **Auth required:** Yes
+- **Roles:** Owner (`buyerId` or `supplierId`) or `ADMIN`
 
 ---
 
 ## Matching Endpoints
 
-### 1. Get Requirement Matches
+### 1. Get Matches
 - **URL:** `/matches`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** `BUYER`
-- **Response:** Returns potential produce matches for the buyer's open requirements.
+- **Roles:** `BUYER`, `FARMER`, `FPO`, `ADMIN`
+- **Response:**
+  - `BUYER`: Matches the buyer's open requirements against available produce (`matchedProduce`).
+  - `ADMIN`: Matches all open requirements against available produce (`matchedProduce`).
+  - `FARMER` / `FPO`: Matches the supplier's available produce against open buyer requirements (`matchedRequirements`).
 
 ---
 
@@ -294,23 +319,23 @@ Retrieves the profile of the currently authenticated user.
   }
   ```
 
-### 2. Get Payment Details
+### 2. List Payments
+- **URL:** `/payments`
+- **Method:** `GET`
+- **Auth required:** Yes
+- **Roles:** Any (`ADMIN` sees all; others see payments where they are buyer or order supplier)
+
+### 3. Get Payment Details
 - **URL:** `/payments/:id`
 - **Method:** `GET`
 - **Auth required:** Yes
 - **Roles:** Owner (`buyerId` or `supplierId` via order) or `ADMIN`
 
-### 3. Get Order Payment
-- **URL:** `/orders/:id/payment`
-- **Method:** `GET`
-- **Auth required:** Yes
-- **Roles:** Owner (`buyerId` or `supplierId`) or `ADMIN`
-
-### 4. Simulate Payment Webhook (Dev Only)
+### 4. Simulate Payment Webhook (Dev/Test Only)
 - **URL:** `/payments/:id/simulate`
 - **Method:** `POST`
-- **Auth required:** Yes
-- **Roles:** `BUYER` or `ADMIN`
+- **Auth required:** Yes (Disabled with `403` when `NODE_ENV=production`)
+- **Roles:** Owning `BUYER` or `ADMIN`
 - **Request Body:**
   ```json
   {
@@ -318,23 +343,44 @@ Retrieves the profile of the currently authenticated user.
   }
   ```
 
-## Escrow (Dev Ledger)
+---
+
+## Escrow (Simulated Ledger) Endpoints
 
 ### 1. Lock Escrow Funds
 - **URL:** `/escrow/lock`
 - **Method:** `POST`
 - **Auth required:** Yes
-- **Roles:** `BUYER`
+- **Roles:** `BUYER` (requires `CAPTURED` payment and non-cancelled order)
 - **Request Body:**
   ```json
   {
-    "paymentId": "string",
+    "paymentId": "uuid",
     "idempotencyKey": "string"
   }
   ```
 
-### 2. Get Order Escrow Entries
-- **URL:** `/orders/:id/escrow`
+### 2. Release Escrow Funds
+- **URL:** `/escrow/release`
+- **Method:** `POST`
+- **Auth required:** Yes
+- **Roles:** `ADMIN` (requires `ESCROW_LOCKED` entry and `DELIVERED` order)
+- **Request Body:**
+  ```json
+  {
+    "paymentId": "uuid",
+    "idempotencyKey": "string"
+  }
+  ```
+
+### 3. List Escrow Ledger Entries
+- **URL:** `/escrow`
 - **Method:** `GET`
 - **Auth required:** Yes
-- **Roles:** Owner (`buyerId` or `supplierId`) or `ADMIN`
+- **Roles:** Any (`ADMIN` sees all entries; others see entries where they are buyer or supplier)
+
+### 4. Get Specific Escrow Ledger Entry
+- **URL:** `/escrow/:id`
+- **Method:** `GET`
+- **Auth required:** Yes
+- **Roles:** `buyerId`, `supplierId`, or `ADMIN`

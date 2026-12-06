@@ -2,6 +2,12 @@ import React from 'react';
 import { Edit2, Trash2 } from 'lucide-react';
 import { Produce, User } from '../../types';
 
+function getLocalDateString(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+  return local.toISOString().split('T')[0];
+}
+
 export function ProduceView({
   user,
   myProduce,
@@ -36,11 +42,11 @@ export function ProduceView({
             </div>
             <div className="field">
               <label>Quantity (kg)</label>
-              <input name="qty" type="number" min="1" defaultValue="500" required />
+              <input name="qty" type="number" step="any" min="0.01" defaultValue="500" required />
             </div>
             <div className="field">
               <label>Expected Harvest Date</label>
-              <input name="harvest" type="date" defaultValue={new Date().toISOString().split('T')[0]} required />
+              <input name="harvest" type="date" defaultValue={getLocalDateString()} required />
             </div>
             <div className="field">
               <label>Farming Location</label>
@@ -55,7 +61,7 @@ export function ProduceView({
             </div>
             <div className="field">
               <label>Expected Price (₹/kg)</label>
-              <input name="price" type="number" min="1" defaultValue="30" required />
+              <input name="price" type="number" step="any" min="0.01" defaultValue="30" required />
             </div>
           </div>
           <button className="btn" style={{ marginTop: 16 }} type="submit" disabled={loading}>
@@ -67,7 +73,7 @@ export function ProduceView({
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3>My Produce Listings</h3>
-          <span className="muted">{myProduce.length} active listings</span>
+          <span className="muted">{myProduce.length} listings</span>
         </div>
 
         {myProduce.length === 0 ? (
@@ -110,6 +116,7 @@ export function ProduceView({
                         <button
                           type="button"
                           className="btn light"
+                          aria-label={`Delete ${p.crop} listing`}
                           style={{ padding: '4px 8px', fontSize: 11, color: '#ba3d2d', borderColor: '#ffccc7' }}
                           onClick={() => onDelete(p.id)}
                         >

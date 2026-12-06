@@ -1,16 +1,22 @@
 import { Router } from 'express';
 import { prisma } from '../prismaClient';
 import { authenticate, authorize } from '../middleware/auth';
-import { isValidUUID } from '../utils/validation';
+import { isNonEmptyString, isPositiveFiniteNumber, isValidUUID, roundQuantity } from '../utils/validation';
 
 const router = Router();
 
 // GET /api/requirements
-// Returns all active requirements. Authenticated users can view this (e.g. farmers looking for demand)
-router.get('/', authenticate, async (_req, res) => {
+// Suppliers and Admins see all open requirements; Buyers see only their own open requirements.
+router.get('/', authenticate, async (req, res) => {
   try {
+    const whereClause: { status: string; buyerId?: string } = { status: 'OPEN' };
+    if (req.user!.role === 'BUYER') {
+      whereClause.buyerId = req.user!.id;
+    }
+
     const requirements = await prisma.requirement.findMany({
-      where: { status: 'OPEN' },
+      where: whereClause,
+      orderBy: { createdAt: 'desc' },
       include: {
         buyer: {
           select: { id: true, name: true, location: true },
@@ -30,6 +36,7 @@ router.get('/mine', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
     const requirements = await prisma.requirement.findMany({
       where: { buyerId: req.user!.id },
+      orderBy: { createdAt: 'desc' },
     });
     res.json({ success: true, data: { requirements } });
   } catch (error) {
@@ -39,7 +46,7 @@ router.get('/mine', authenticate, authorize(['BUYER']), async (req, res) => {
 });
 
 // GET /api/requirements/:id
-// View specific requirement
+// View specific requirement (Buyers can only view their own; suppliers/admins can view open or any)
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const reqId = req.params.id as string;
@@ -60,6 +67,10 @@ router.get('/:id', authenticate, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Requirement not found' });
     }
 
+    if (req.user!.role === 'BUYER' && requirement.buyerId !== req.user!.id) {
+      return res.status(403).json({ success: false, message: 'Forbidden: Cannot view another buyer requirement' });
+    }
+
     res.json({ success: true, data: { requirement } });
   } catch (error) {
     console.error('Get requirement by id error:', error);
@@ -73,22 +84,22 @@ router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
     const { crop, quantity, qualityGrade, deliveryLocation } = req.body;
 
-    // Validation
-    if (!crop || !quantity || !qualityGrade || !deliveryLocation) {
-      return res.status(400).json({ success: false, message: 'Missing required fields' });
-    }
-
-    if (quantity <= 0) {
-      return res.status(400).json({ success: false, message: 'Quantity must be positive' });
+    if (
+      !isNonEmptyString(crop) ||
+      !isPositiveFiniteNumber(quantity) ||
+      !isNonEmptyString(qualityGrade) ||
+      !isNonEmptyString(deliveryLocation)
+    ) {
+      return res.status(400).json({ success: false, message: 'Valid crop, quantity, qualityGrade, and deliveryLocation are required' });
     }
 
     const requirement = await prisma.requirement.create({
       data: {
-        buyerId: req.user!.id, // Set from authenticated user, never request body
-        crop,
-        quantity,
-        qualityGrade,
-        deliveryLocation,
+        buyerId: req.user!.id,
+        crop: crop.trim(),
+        quantity: roundQuantity(quantity),
+        qualityGrade: qualityGrade.trim(),
+        deliveryLocation: deliveryLocation.trim(),
         status: 'OPEN',
       },
     });
@@ -115,21 +126,29 @@ router.patch('/:id', authenticate, authorize(['BUYER', 'ADMIN']), async (req, re
       return res.status(404).json({ success: false, message: 'Requirement not found' });
     }
 
-    // Check ownership
     if (existingReq.buyerId !== req.user!.id && req.user!.role !== 'ADMIN') {
       return res.status(403).json({ success: false, message: 'Forbidden: Insufficient permissions to modify this record' });
     }
 
-    const updateData: any = {};
-    if (crop !== undefined) updateData.crop = crop;
-    if (quantity !== undefined) {
-      if (quantity <= 0) return res.status(400).json({ success: false, message: 'Quantity must be positive' });
-      updateData.quantity = quantity;
+    const updateData: Record<string, unknown> = {};
+    if (crop !== undefined) {
+      if (!isNonEmptyString(crop)) return res.status(400).json({ success: false, message: 'Invalid crop' });
+      updateData.crop = crop.trim();
     }
-    if (qualityGrade !== undefined) updateData.qualityGrade = qualityGrade;
-    if (deliveryLocation !== undefined) updateData.deliveryLocation = deliveryLocation;
+    if (quantity !== undefined) {
+      if (!isPositiveFiniteNumber(quantity)) return res.status(400).json({ success: false, message: 'Quantity must be a positive number' });
+      updateData.quantity = roundQuantity(quantity);
+    }
+    if (qualityGrade !== undefined) {
+      if (!isNonEmptyString(qualityGrade)) return res.status(400).json({ success: false, message: 'Invalid quality grade' });
+      updateData.qualityGrade = qualityGrade.trim();
+    }
+    if (deliveryLocation !== undefined) {
+      if (!isNonEmptyString(deliveryLocation)) return res.status(400).json({ success: false, message: 'Invalid delivery location' });
+      updateData.deliveryLocation = deliveryLocation.trim();
+    }
     if (status !== undefined) {
-      if (!['OPEN', 'FULFILLED', 'CANCELLED'].includes(status)) {
+      if (typeof status !== 'string' || !['OPEN', 'FULFILLED', 'CANCELLED'].includes(status)) {
         return res.status(400).json({ success: false, message: 'Invalid status' });
       }
       updateData.status = status;
@@ -161,12 +180,10 @@ router.delete('/:id', authenticate, authorize(['BUYER', 'ADMIN']), async (req, r
       return res.status(404).json({ success: false, message: 'Requirement not found' });
     }
 
-    // Check ownership
     if (existingReq.buyerId !== req.user!.id && req.user!.role !== 'ADMIN') {
       return res.status(403).json({ success: false, message: 'Forbidden: Insufficient permissions to delete this record' });
     }
 
-    // Check if requirement has linked orders
     const orderCount = await prisma.order.count({ where: { requirementId: reqId } });
     if (orderCount > 0) {
       return res.status(400).json({
@@ -175,7 +192,6 @@ router.delete('/:id', authenticate, authorize(['BUYER', 'ADMIN']), async (req, r
       });
     }
 
-    // Delete requirement
     await prisma.requirement.delete({
       where: { id: reqId },
     });

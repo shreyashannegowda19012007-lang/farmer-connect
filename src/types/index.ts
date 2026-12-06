@@ -5,7 +5,7 @@ export interface User {
   name: string;
   email: string;
   role: Role;
-  location?: string;
+  location?: string | null;
 }
 
 export interface Produce {
@@ -77,7 +77,7 @@ export interface Payment {
   buyerId: string;
   amount: number;
   currency: string;
-  status: 'PENDING' | 'AUTHORIZED' | 'CAPTURED' | 'FAILED' | 'REFUNDED';
+  status: 'PENDING' | 'AUTHORIZED' | 'CAPTURED' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
   provider: string;
   providerTxId?: string;
   idempotencyKey: string;
@@ -119,6 +119,8 @@ export interface MatchItem {
   produceId?: string;
   requirementId?: string;
   crop: string;
+  qualityGrade?: string;
+  buyerName?: string;
   availableQuantity?: number;
   requestedQuantity?: number;
   price?: number;

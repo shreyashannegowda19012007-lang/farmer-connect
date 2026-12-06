@@ -1,5 +1,11 @@
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001/api';
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
 export function getToken(): string | null {
   return localStorage.getItem('token');
 }
@@ -13,15 +19,15 @@ export function clearToken() {
 }
 
 interface FetchOptions extends RequestInit {
-  data?: any;
+  data?: unknown;
 }
 
 export async function apiFetch<T = any>(endpoint: string, options: FetchOptions = {}): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
-  
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> || {})
+    ...((options.headers as Record<string, string>) || {})
   };
 
   const token = getToken();
@@ -34,17 +40,22 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
     headers
   };
 
-  if (options.data) {
+  if (options.data !== undefined) {
     config.body = JSON.stringify(options.data);
   }
 
   const response = await fetch(url, config);
-  let data;
-  
+  let data: any;
+
   try {
     data = await response.json();
-  } catch (err) {
+  } catch {
     data = null;
+  }
+
+  if (response.status === 401 && token) {
+    clearToken();
+    unauthorizedHandler?.();
   }
 
   if (!response.ok) {

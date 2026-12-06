@@ -1,23 +1,23 @@
 # Known Limitations
 
-This document serves as an architectural disclosure for the hackathon release of Farmer Connect. It outlines the intentional constraints and scaling boundaries of the current prototype.
+This document discloses the intentional constraints and scaling boundaries of the current Farmer Connect prototype.
 
 ## 1. Financial Simulation
-- **Constraint**: The payment gateway and escrow ledger are 100% simulated. 
-- **Resolution Path**: A complete integration with Razorpay Route, Stripe Connect, or a banking API is required to facilitate real fiat money transfers, payout scheduling, and KYC compliance.
+- **Constraint**: The payment gateway and escrow ledger are 100% simulated.
+- **Resolution Path**: Integrate Razorpay Route, Stripe Connect, or a banking escrow provider to facilitate real fiat transfers, webhooks, payouts, and KYC compliance.
 
 ## 2. Database Constraints (SQLite vs PostgreSQL)
-- **Constraint**: The application runs on SQLite. While safe for a single-server Node.js runtime with serialized operations, SQLite does not scale horizontally.
-- **Resolution Path**: The `schema.prisma` is prepared for PostgreSQL. A migration to RDS/PostgreSQL is necessary to allow multi-instance deployment and row-level locking for concurrent inventory management.
+- **Constraint**: The application runs on SQLite (`provider = "sqlite"` in `server/prisma/schema.prisma`) using `String` fields instead of native database `enum`s, and does not scale horizontally across multiple backend instances.
+- **Resolution Path**: Switch `schema.prisma` datasource to `postgresql`, convert role/status strings to Prisma `enum`s, generate PostgreSQL migrations, and use explicit row-level locking (`SELECT ... FOR UPDATE`) where high write concurrency is required.
 
-## 3. AI Predictive Accuracy
-- **Constraint**: The "Demand Forecasting", "Price Intelligence", and "Computer Vision Quality Grading" modules currently present hardcoded or randomized deterministic outputs.
-- **Resolution Path**: Requires deploying Python microservices (e.g., FastAPI with PyTorch) or integrating with external AI APIs (OpenAI Vision, AWS Forecast) to process real historical datasets.
+## 3. AI Predictive Modules
+- **Constraint**: Demand Forecasting, Price Intelligence, Computer Vision Quality Grading, and the Farmer Connect Assistant currently use simulated frontend logic and static datasets.
+- **Resolution Path**: Deploy dedicated ML inference services or external AI APIs backed by historical mandi and crop inspection datasets.
 
-## 4. Scalable Logistics
-- **Constraint**: Order fulfillment states (`PENDING` → `IN_TRANSIT` → `DELIVERED`) are advanced manually by users clicking buttons.
-- **Resolution Path**: Requires integration with real logistics partners (e.g., Delhivery, Dunzo, or local trucking APIs) using webhooks to drive state transitions automatically based on real-world GPS checkpoints.
+## 4. Logistics Tracking
+- **Constraint**: Order fulfillment states (`PENDING` → `IN_TRANSIT` → `DELIVERED`) are advanced manually through API/UI actions.
+- **Resolution Path**: Integrate carrier tracking APIs and GPS/webhook updates.
 
-## 5. Email / Notification Services
-- **Constraint**: The platform currently does not send SMS or Email notifications for password resets, order confirmations, or matches.
-- **Resolution Path**: Integrate Twilio (SMS for rural farmers) and SendGrid/AWS SES for commercial buyers.
+## 5. Notifications
+- **Constraint**: No SMS, push, or email notifications are sent for order events, matches, or password resets.
+- **Resolution Path**: Integrate SMS/email providers (e.g., Twilio, SendGrid/AWS SES).

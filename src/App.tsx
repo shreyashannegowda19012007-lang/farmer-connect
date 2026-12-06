@@ -1,17 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  BarChart3, Bot, Box, Check, ClipboardList, Leaf,
-  LineChart, LogOut, Menu, PackagePlus, ScanLine, ShoppingCart,
+  BarChart3, Box, Check, ClipboardList, Leaf,
+  LineChart, LogOut, Menu, ScanLine, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck
 } from 'lucide-react';
-import { apiFetch, clearToken, getToken } from './lib/api';
-import { User, Role, Produce, Requirement, Order, EscrowEntry, MatchItem, OrderEvent } from './types';
+import { apiFetch, clearToken, getToken, setUnauthorizedHandler } from './lib/api';
+import { User, Role, Produce, Requirement, Order, EscrowEntry, MatchItem } from './types';
 
 import { Landing } from './components/Landing';
 import { Auth } from './components/Auth';
 import { ChatAssistant } from './components/ChatAssistant';
 import { EditProduceModal } from './components/EditProduceModal';
 import { DirectOrderModal } from './components/DirectOrderModal';
+import { ConfirmModal } from './components/ConfirmModal';
 
 import { DashboardView } from './components/views/DashboardView';
 import { ProduceView } from './components/views/ProduceView';
@@ -24,28 +25,37 @@ import { PriceView } from './components/views/PriceView';
 import { QualityView } from './components/views/QualityView';
 
 const nav: Record<Role, string[]> = {
-  FARMER: ['Dashboard', 'My Produce', 'Market Demand (Matches)', 'Orders & Tracking', 'AI Recommendations', 'Quality Check'],
+  FARMER: ['Dashboard', 'My Produce', 'Market Demand (Matches)', 'Orders & Tracking', 'AI Forecast', 'Price Intelligence', 'Quality Check'],
   FPO: ['Dashboard', 'My Produce', 'Market Demand (Matches)', 'Orders & Tracking', 'AI Forecast', 'Price Intelligence', 'Quality Check'],
-  BUYER: ['Dashboard', 'Find Produce', 'Post Requirement', 'Matches', 'Orders & Tracking', 'Price Intelligence'],
-  ADMIN: ['Dashboard', 'All Orders', 'Escrow Ledger', 'Demand & Forecast', 'Price Intelligence', 'Quality Check']
+  BUYER: ['Dashboard', 'Find Produce', 'Requirements & Matches', 'Orders & Tracking', 'Price Intelligence'],
+  ADMIN: ['Dashboard', 'All Orders', 'Matches', 'Escrow Ledger', 'Demand & Forecast', 'Price Intelligence', 'Quality Check']
 };
 
 const icons: Record<string, any> = {
   Dashboard: BarChart3,
   'My Produce': Sprout,
   'Find Produce': ShoppingCart,
-  'Post Requirement': PackagePlus,
+  'Requirements & Matches': Users,
   Matches: Users,
   'Market Demand (Matches)': Users,
   'Orders & Tracking': ClipboardList,
   'All Orders': ClipboardList,
   'Escrow Ledger': ShieldCheck,
-  'AI Recommendations': Bot,
   'AI Forecast': LineChart,
   'Demand & Forecast': LineChart,
   'Quality Check': ScanLine,
   'Price Intelligence': LineChart
 };
+
+function pageToSlug(page: string): string {
+  return page.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function slugToPage(slug: string, role: Role): string {
+  const allowed = nav[role] || ['Dashboard'];
+  const found = allowed.find(item => pageToSlug(item) === slug);
+  return found || 'Dashboard';
+}
 
 function DashboardApp({
   user,
@@ -74,81 +84,75 @@ function DashboardApp({
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [escrowEntries, setEscrowEntries] = useState<EscrowEntry[]>([]);
-  const [orderEvents, setOrderEvents] = useState<Record<string, OrderEvent[]>>({});
 
-  // Modals
+  // Modals & Confirmations
   const [editingProduce, setEditingProduce] = useState<Produce | null>(null);
   const [buyingProduce, setBuyingProduce] = useState<Produce | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    action: () => Promise<void>;
+  } | null>(null);
 
   // Fetch Helpers
-  const fetchProduceMine = async () => {
+  const fetchProduceMine = useCallback(async () => {
     try {
       const res = await apiFetch('/produce/mine');
       setMyProduce(res.data.produce || []);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
-  };
+  }, []);
 
-  const fetchProduceAll = async () => {
+  const fetchProduceAll = useCallback(async () => {
     try {
       const res = await apiFetch('/produce');
       setAllProduce(res.data.produce || []);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
-  };
+  }, []);
 
-  const fetchReqsMine = async () => {
+  const fetchReqsMine = useCallback(async () => {
     try {
       const res = await apiFetch('/requirements/mine');
       setMyReqs(res.data.requirements || []);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
-  };
+  }, []);
 
-  const fetchMatches = async () => {
+  const fetchMatches = useCallback(async () => {
     try {
       const res = await apiFetch('/matches');
       setMatches(res.data.matches || []);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
-  };
+  }, []);
 
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     try {
       const endpoint = role === 'ADMIN' ? '/orders' : '/orders/mine';
       const res = await apiFetch(endpoint);
-      const list: Order[] = res.data.orders || [];
-      setOrders(list);
-      // Fetch timeline events for active orders
-      for (const order of list.slice(0, 10)) {
-        apiFetch(`/orders/${order.id}/events`)
-          .then(evRes => {
-            setOrderEvents(prev => ({ ...prev, [order.id]: evRes.data.events || [] }));
-          })
-          .catch(() => {});
-      }
+      setOrders(res.data.orders || []);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
-  };
+  }, [role]);
 
-  const fetchEscrowLedger = async () => {
+  const fetchEscrowLedger = useCallback(async () => {
     try {
       const res = await apiFetch('/escrow');
       setEscrowEntries(res.data.escrowEntries || []);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
-  };
+  }, []);
 
+  // Load role-relevant data once on mount/role change instead of hammering APIs on every tab click
   useEffect(() => {
-    setErrorMsg('');
-    setSuccessMsg('');
-
     if (role === 'FARMER' || role === 'FPO') {
       fetchProduceMine();
       fetchOrders();
@@ -162,8 +166,20 @@ function DashboardApp({
       fetchOrders();
       fetchEscrowLedger();
       fetchProduceAll();
+      fetchMatches();
     }
-  }, [page, role]);
+  }, [role, fetchProduceMine, fetchProduceAll, fetchReqsMine, fetchMatches, fetchOrders, fetchEscrowLedger]);
+
+  // Refresh dynamic views when explicitly navigated to by user (without clearing notification banners)
+  const navigateTo = (nextPage: string, preserveBanner = false) => {
+    if (!preserveBanner) {
+      setErrorMsg('');
+      setSuccessMsg('');
+    }
+    setPage(nextPage);
+    setMenuOpen(false);
+    window.location.hash = `#/${pageToSlug(nextPage)}`;
+  };
 
   // Handlers
   const handleProduceSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -172,19 +188,20 @@ function DashboardApp({
     setSuccessMsg('');
     const fd = new FormData(e.currentTarget);
     const body = {
-      crop: fd.get('crop'),
+      crop: String(fd.get('crop') || ''),
       quantity: Number(fd.get('qty')),
-      harvestDate: fd.get('harvest'),
-      location: fd.get('loc'),
-      qualityGrade: fd.get('qual'),
+      harvestDate: String(fd.get('harvest') || ''),
+      location: String(fd.get('loc') || ''),
+      qualityGrade: String(fd.get('qual') || ''),
       expectedPrice: Number(fd.get('price'))
     };
+    const formEl = e.currentTarget;
     try {
       setLoading(true);
       await apiFetch('/produce', { method: 'POST', data: body });
-      e.currentTarget.reset();
+      formEl.reset();
       setSuccessMsg('Produce listing added successfully!');
-      fetchProduceMine();
+      await Promise.all([fetchProduceMine(), fetchMatches()]);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -192,25 +209,18 @@ function DashboardApp({
     }
   };
 
-  const handleUpdateProduce = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingProduce) return;
+  const handleUpdateProduce = async (
+    id: string,
+    data: { quantity: number; expectedPrice: number; status: Produce['status'] }
+  ) => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
       setLoading(true);
-      await apiFetch(`/produce/${editingProduce.id}`, {
-        method: 'PATCH',
-        data: {
-          quantity: Number(editingProduce.quantity),
-          expectedPrice: Number(editingProduce.expectedPrice),
-          status: editingProduce.status
-        }
-      });
+      await apiFetch(`/produce/${id}`, { method: 'PATCH', data });
       setSuccessMsg('Produce updated successfully!');
       setEditingProduce(null);
-      fetchProduceMine();
-      fetchMatches();
+      await Promise.all([fetchProduceMine(), fetchMatches()]);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -218,21 +228,27 @@ function DashboardApp({
     }
   };
 
-  const handleDeleteProduce = async (produceId: string) => {
-    if (!confirm('Are you sure you want to delete this produce listing?')) return;
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      setLoading(true);
-      await apiFetch(`/produce/${produceId}`, { method: 'DELETE' });
-      setSuccessMsg('Produce listing deleted.');
-      fetchProduceMine();
-      fetchMatches();
-    } catch (e: any) {
-      setErrorMsg(e.message);
-    } finally {
-      setLoading(false);
-    }
+  const handleDeleteProduce = (produceId: string) => {
+    setPendingConfirm({
+      title: 'Delete Produce Listing',
+      message: 'Are you sure you want to delete this produce listing? This action cannot be undone.',
+      confirmLabel: 'Delete Listing',
+      action: async () => {
+        setErrorMsg('');
+        setSuccessMsg('');
+        try {
+          setLoading(true);
+          await apiFetch(`/produce/${produceId}`, { method: 'DELETE' });
+          setSuccessMsg('Produce listing deleted.');
+          await Promise.all([fetchProduceMine(), fetchMatches()]);
+        } catch (e: any) {
+          setErrorMsg(e.message);
+        } finally {
+          setLoading(false);
+          setPendingConfirm(null);
+        }
+      }
+    });
   };
 
   const handleReqSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -241,19 +257,19 @@ function DashboardApp({
     setSuccessMsg('');
     const fd = new FormData(e.currentTarget);
     const body = {
-      crop: fd.get('crop'),
+      crop: String(fd.get('crop') || ''),
       quantity: Number(fd.get('qty')),
-      qualityGrade: fd.get('qual'),
-      deliveryLocation: fd.get('deliv')
+      qualityGrade: String(fd.get('qual') || ''),
+      deliveryLocation: String(fd.get('deliv') || '')
     };
+    const formEl = e.currentTarget;
     try {
       setLoading(true);
       await apiFetch('/requirements', { method: 'POST', data: body });
-      e.currentTarget.reset();
-      setSuccessMsg('Requirement posted! Searching for matching produce...');
-      fetchReqsMine();
-      fetchMatches();
-      setPage('Matches');
+      formEl.reset();
+      setSuccessMsg('Requirement posted! Matching produce updated.');
+      await Promise.all([fetchReqsMine(), fetchMatches()]);
+      navigateTo('Requirements & Matches', true);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -276,10 +292,8 @@ function DashboardApp({
       });
       setSuccessMsg(`Order placed successfully for ${quantity} kg!`);
       setBuyingProduce(null);
-      fetchOrders();
-      fetchProduceAll();
-      fetchMatches();
-      setPage('Orders & Tracking');
+      await Promise.all([fetchOrders(), fetchProduceAll(), fetchReqsMine(), fetchMatches()]);
+      navigateTo('Orders & Tracking', true);
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -303,7 +317,7 @@ function DashboardApp({
       setLoading(true);
       await apiFetch(`/orders/${orderId}/status`, { method: 'PATCH', data: { status } });
       setSuccessMsg(`Order advanced to ${status}`);
-      fetchOrders();
+      await fetchOrders();
     } catch (e: any) {
       setErrorMsg(e.message);
     } finally {
@@ -311,21 +325,31 @@ function DashboardApp({
     }
   };
 
-  const handleCancelOrder = async (orderId: string) => {
-    if (!confirm('Are you sure you want to cancel this order? Any locked escrow will be refunded.')) return;
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      setLoading(true);
-      await apiFetch(`/orders/${orderId}/status`, { method: 'PATCH', data: { status: 'CANCELLED' } });
-      setSuccessMsg('Order cancelled and inventory restocked.');
-      fetchOrders();
-      if (role === 'ADMIN') fetchEscrowLedger();
-    } catch (e: any) {
-      setErrorMsg(e.message);
-    } finally {
-      setLoading(false);
-    }
+  const handleCancelOrder = (orderId: string) => {
+    setPendingConfirm({
+      title: 'Cancel Order',
+      message: 'Are you sure you want to cancel this order? Inventory will be restocked and any locked escrow will be refunded.',
+      confirmLabel: 'Cancel Order',
+      action: async () => {
+        setErrorMsg('');
+        setSuccessMsg('');
+        try {
+          setLoading(true);
+          await apiFetch(`/orders/${orderId}/status`, { method: 'PATCH', data: { status: 'CANCELLED' } });
+          setSuccessMsg('Order cancelled, inventory restocked, and payments/escrow settled.');
+          await Promise.all([
+            fetchOrders(),
+            role === 'ADMIN' ? fetchEscrowLedger() : Promise.resolve(),
+            role === 'BUYER' ? Promise.all([fetchProduceAll(), fetchReqsMine(), fetchMatches()]) : fetchProduceMine(),
+          ]);
+        } catch (e: any) {
+          setErrorMsg(e.message);
+        } finally {
+          setLoading(false);
+          setPendingConfirm(null);
+        }
+      }
+    });
   };
 
   // Page Routing Switch
@@ -360,7 +384,7 @@ function DashboardApp({
         onSelectProduce={p => setBuyingProduce(p)}
       />
     );
-  } else if (page === 'Post Requirement' || page === 'Matches' || page === 'Market Demand (Matches)') {
+  } else if (page === 'Requirements & Matches' || page === 'Matches' || page === 'Market Demand (Matches)') {
     pageContent = (
       <MatchesView
         role={role}
@@ -376,7 +400,6 @@ function DashboardApp({
       <OrdersView
         orders={orders}
         role={role}
-        orderEvents={orderEvents}
         loading={loading}
         onAdvanceStatus={handleAdvanceStatus}
         onCancelOrder={handleCancelOrder}
@@ -388,7 +411,7 @@ function DashboardApp({
     );
   } else if (page === 'Escrow Ledger') {
     pageContent = <EscrowLedgerView escrowEntries={escrowEntries} />;
-  } else if (page === 'AI Recommendations' || page === 'Price Intelligence') {
+  } else if (page === 'Price Intelligence') {
     pageContent = <PriceView />;
   } else if (page === 'AI Forecast' || page === 'Demand & Forecast') {
     pageContent = <ForecastView />;
@@ -417,27 +440,27 @@ function DashboardApp({
             <span className="mark"><Leaf size={18} /></span>
             Farmer Connect
           </div>
-          <button type="button" className="mobile-close" onClick={() => setMenuOpen(false)}>
+          <button type="button" className="mobile-close" aria-label="Close navigation menu" onClick={() => setMenuOpen(false)}>
             <X size={20} />
           </button>
         </div>
 
-        {nav[role]?.map(item => {
-          const Icon = icons[item] || Box;
-          return (
-            <div
-              key={item}
-              className={`sideitem ${page === item ? 'active' : ''}`}
-              onClick={() => {
-                setPage(item);
-                setMenuOpen(false);
-              }}
-            >
-              <Icon size={17} />
-              {item}
-            </div>
-          );
-        })}
+        <nav aria-label="Main navigation">
+          {nav[role]?.map(item => {
+            const Icon = icons[item] || Box;
+            return (
+              <button
+                key={item}
+                type="button"
+                className={`sideitem ${page === item ? 'active' : ''}`}
+                onClick={() => navigateTo(item)}
+              >
+                <Icon size={17} />
+                <span>{item}</span>
+              </button>
+            );
+          })}
+        </nav>
       </aside>
 
       {menuOpen && <div className="sidebar-overlay" onClick={() => setMenuOpen(false)} />}
@@ -446,7 +469,7 @@ function DashboardApp({
       <main className="content">
         <header className="topbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <button type="button" className="mobile-menu" onClick={() => setMenuOpen(true)}>
+            <button type="button" className="mobile-menu" aria-label="Open navigation menu" onClick={() => setMenuOpen(true)}>
               <Menu size={20} />
             </button>
             <div>
@@ -458,6 +481,7 @@ function DashboardApp({
           </div>
           <div className="topright">
             <button
+              type="button"
               onClick={logout}
               className="btn light"
               style={{ padding: '6px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
@@ -469,22 +493,22 @@ function DashboardApp({
 
         {/* Global Notifications */}
         {errorMsg && (
-          <div className="alert-box error">
+          <div className="alert-box error" role="alert">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <AlertCircle size={16} />
               <span>{errorMsg}</span>
             </div>
-            <button type="button" className="close-btn" onClick={() => setErrorMsg('')}>×</button>
+            <button type="button" className="close-btn" aria-label="Dismiss error" onClick={() => setErrorMsg('')}>×</button>
           </div>
         )}
 
         {successMsg && (
-          <div className="alert-box success">
+          <div className="alert-box success" role="status">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Check size={16} />
               <span>{successMsg}</span>
             </div>
-            <button type="button" className="close-btn" onClick={() => setSuccessMsg('')}>×</button>
+            <button type="button" className="close-btn" aria-label="Dismiss message" onClick={() => setSuccessMsg('')}>×</button>
           </div>
         )}
 
@@ -497,8 +521,7 @@ function DashboardApp({
             produce={editingProduce}
             loading={loading}
             onClose={() => setEditingProduce(null)}
-            onChange={p => setEditingProduce(p)}
-            onSubmit={handleUpdateProduce}
+            onSave={handleUpdateProduce}
           />
         )}
 
@@ -509,6 +532,18 @@ function DashboardApp({
             loading={loading}
             onClose={() => setBuyingProduce(null)}
             onConfirm={(prodId, qty) => handlePlaceOrder(prodId, null, qty)}
+          />
+        )}
+
+        {/* Confirmation Modal */}
+        {pendingConfirm && (
+          <ConfirmModal
+            title={pendingConfirm.title}
+            message={pendingConfirm.message}
+            confirmLabel={pendingConfirm.confirmLabel}
+            loading={loading}
+            onCancel={() => setPendingConfirm(null)}
+            onConfirm={pendingConfirm.action}
           />
         )}
 
@@ -524,29 +559,64 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [page, setPage] = useState('Dashboard');
 
+  const handleLogout = useCallback(() => {
+    clearToken();
+    setUser(null);
+    setScreen('landing');
+    setPage('Dashboard');
+    window.location.hash = '';
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearToken();
+      setUser(null);
+      setPage('Dashboard');
+      setScreen('login');
+      window.location.hash = '#/login';
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
   useEffect(() => {
     const token = getToken();
     if (token) {
       apiFetch('/auth/me')
         .then(res => {
-          setUser(res.data.user);
+          const me: User = res.data.user;
+          setUser(me);
+          const hashSlug = window.location.hash.replace(/^#\/?/, '');
+          const initialPage = hashSlug ? slugToPage(hashSlug, me.role) : 'Dashboard';
+          setPage(initialPage);
+          window.location.hash = `#/${pageToSlug(initialPage)}`;
           setScreen('app');
         })
         .catch(() => {
           clearToken();
           setScreen('landing');
         });
+    } else if (window.location.hash === '#/login') {
+      setScreen('login');
     } else {
       setScreen('landing');
     }
   }, []);
 
-  const handleLogout = () => {
-    clearToken();
-    setUser(null);
-    setScreen('landing');
-    setPage('Dashboard');
-  };
+  // Sync browser Back/Forward with URL hash
+  useEffect(() => {
+    const onHashChange = () => {
+      const slug = window.location.hash.replace(/^#\/?/, '');
+      if (user) {
+        setPage(slug ? slugToPage(slug, user.role) : 'Dashboard');
+      } else if (slug === 'login') {
+        setScreen('login');
+      } else if (slug === '') {
+        setScreen('landing');
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [user]);
 
   if (screen === 'loading') {
     return (
@@ -560,7 +630,14 @@ export default function App() {
   }
 
   if (screen === 'landing') {
-    return <Landing go={() => setScreen('login')} />;
+    return (
+      <Landing
+        go={() => {
+          setScreen('login');
+          window.location.hash = '#/login';
+        }}
+      />
+    );
   }
 
   if (screen === 'login') {
@@ -569,6 +646,7 @@ export default function App() {
         enter={u => {
           setUser(u);
           setPage('Dashboard');
+          window.location.hash = '#/dashboard';
           setScreen('app');
         }}
       />

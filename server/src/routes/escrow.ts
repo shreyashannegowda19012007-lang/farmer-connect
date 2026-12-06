@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate, authorize } from '../middleware/auth';
 import { EscrowService } from '../services/escrowService';
 import { prisma } from '../prismaClient';
-import { isValidUUID } from '../utils/validation';
+import { isNonEmptyString, isValidUUID } from '../utils/validation';
 
 const router = Router();
 const escrowService = new EscrowService();
@@ -11,9 +11,9 @@ const escrowService = new EscrowService();
 router.post('/lock', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
     const { paymentId, idempotencyKey } = req.body;
-    
-    if (!paymentId || !idempotencyKey) {
-      return res.status(400).json({ success: false, message: 'paymentId and idempotencyKey are required' });
+
+    if (!isValidUUID(paymentId) || !isNonEmptyString(idempotencyKey)) {
+      return res.status(400).json({ success: false, message: 'Valid paymentId and idempotencyKey are required' });
     }
 
     const escrowEntry = await escrowService.lockFunds(paymentId, req.user!.id, idempotencyKey);
@@ -39,8 +39,8 @@ router.post('/release', authenticate, authorize(['ADMIN']), async (req, res) => 
   try {
     const { paymentId, idempotencyKey } = req.body;
 
-    if (!paymentId || !idempotencyKey) {
-      return res.status(400).json({ success: false, message: 'paymentId and idempotencyKey are required' });
+    if (!isValidUUID(paymentId) || !isNonEmptyString(idempotencyKey)) {
+      return res.status(400).json({ success: false, message: 'Valid paymentId and idempotencyKey are required' });
     }
 
     const escrowEntry = await escrowService.releaseFunds(paymentId, req.user!.id, req.user!.role, idempotencyKey);

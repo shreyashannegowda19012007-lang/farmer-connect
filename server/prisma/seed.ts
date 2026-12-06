@@ -6,11 +6,9 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('Starting seed...');
 
-  // Use a clearly documented development-only password for seeded demo users.
-  // Password: password123
+  // Development-only password for seeded demo users: password123
   const passwordHash = await bcrypt.hash('password123', 10);
 
-  // Create Farmer
   const farmer = await prisma.user.upsert({
     where: { email: 'farmer@demo.com' },
     update: { passwordHash },
@@ -23,8 +21,7 @@ async function main() {
     },
   });
 
-  // Create FPO
-  const fpo = await prisma.user.upsert({
+  await prisma.user.upsert({
     where: { email: 'fpo@demo.com' },
     update: { passwordHash },
     create: {
@@ -36,7 +33,6 @@ async function main() {
     },
   });
 
-  // Create Buyer
   const buyer = await prisma.user.upsert({
     where: { email: 'buyer@demo.com' },
     update: { passwordHash },
@@ -49,8 +45,7 @@ async function main() {
     },
   });
 
-  // Create Admin
-  const admin = await prisma.user.upsert({
+  await prisma.user.upsert({
     where: { email: 'admin@demo.com' },
     update: { passwordHash },
     create: {
@@ -64,7 +59,7 @@ async function main() {
 
   console.log('Users seeded');
 
-  // Create Produce if not exists (we use a unique condition trick or just check if they exist, but upsert needs a unique field. Since crop isn't unique, we can check count)
+  // Seed produce (500 kg remaining available from an initial 1000 kg harvest after the 500 kg confirmed order below)
   let produce = await prisma.produce.findFirst({ where: { supplierId: farmer.id } });
   if (!produce) {
     produce = await prisma.produce.create({
@@ -82,14 +77,14 @@ async function main() {
     console.log('Produce seeded');
   }
 
-  // Create Requirement if not exists
+  // Seed open requirement (500 kg remaining open from an initial 1000 kg requirement)
   let req = await prisma.requirement.findFirst({ where: { buyerId: buyer.id } });
   if (!req) {
     req = await prisma.requirement.create({
       data: {
         buyerId: buyer.id,
         crop: 'Tomato',
-        quantity: 1000,
+        quantity: 500,
         qualityGrade: 'Grade A',
         deliveryLocation: 'Bengaluru · 15 Sep',
         status: 'OPEN',
@@ -98,7 +93,7 @@ async function main() {
     console.log('Requirement seeded');
   }
 
-  // Create Order if not exists
+  // Seed confirmed order for the already-allocated 500 kg
   let order = await prisma.order.findFirst({ where: { produceId: produce.id } });
   if (!order) {
     order = await prisma.order.create({
@@ -112,6 +107,11 @@ async function main() {
         status: 'CONFIRMED',
         events: {
           create: [
+            {
+              status: 'PENDING',
+              description: 'Order placed by Demo Buyer',
+              location: 'Bengaluru',
+            },
             {
               status: 'CONFIRMED',
               description: 'Order confirmed between Demo Buyer and Demo Farmer',

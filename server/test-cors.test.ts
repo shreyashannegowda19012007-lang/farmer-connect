@@ -1,63 +1,36 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import request from 'supertest';
-import express from 'express';
-import cors from 'cors';
+import app from './src/index';
 import { ENV } from './src/config/env';
 
-describe('CORS Integration', () => {
-  let app: express.Express;
+describe('CORS Integration (Real App)', () => {
+  it('allows configured origin from ENV.CORS_ORIGINS', async () => {
+    const allowedOrigin = ENV.CORS_ORIGINS[0];
+    expect(allowedOrigin).toBe('http://localhost:5173');
 
-  beforeEach(() => {
-    app = express();
-  });
-
-  const setupCorsApp = (origins: string[]) => {
-    app.use(cors({ origin: origins }));
-    app.get('/api/health', (req, res) => res.json({ ok: true }));
-  };
-
-  it('allowed configured origin', async () => {
-    setupCorsApp(['http://allowed.com']);
     const res = await request(app)
       .get('/api/health')
-      .set('Origin', 'http://allowed.com');
+      .set('Origin', allowedOrigin);
     expect(res.status).toBe(200);
-    expect(res.headers['access-control-allow-origin']).toBe('http://allowed.com');
+    expect(res.headers['access-control-allow-origin']).toBe(allowedOrigin);
   });
 
-  it('unapproved origin', async () => {
-    setupCorsApp(['http://allowed.com']);
+  it('omits allow-origin header for unapproved origin', async () => {
     const res = await request(app)
       .get('/api/health')
-      .set('Origin', 'http://unapproved.com');
-    expect(res.status).toBe(200);
-    // CORS middleware skips adding headers if origin is not allowed
-    expect(res.headers['access-control-allow-origin']).toBeUndefined();
-  });
-
-  it('missing origin', async () => {
-    setupCorsApp(['http://allowed.com']);
-    const res = await request(app)
-      .get('/api/health');
+      .set('Origin', 'http://unapproved-evil-site.com');
     expect(res.status).toBe(200);
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
   });
 
-  it('multiple configured origins', async () => {
-    setupCorsApp(['http://site1.com', 'http://site2.com']);
-    const res = await request(app)
-      .get('/api/health')
-      .set('Origin', 'http://site2.com');
-    expect(res.status).toBe(200);
-    expect(res.headers['access-control-allow-origin']).toBe('http://site2.com');
-  });
-
-  it('production with empty allowlist', async () => {
-    setupCorsApp([]);
-    const res = await request(app)
-      .get('/api/health')
-      .set('Origin', 'http://allowed.com');
+  it('omits allow-origin header when Origin header is missing', async () => {
+    const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('sets security headers via helmet', async () => {
+    const res = await request(app).get('/api/health');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
   });
 });

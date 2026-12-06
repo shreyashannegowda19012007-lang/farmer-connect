@@ -28,22 +28,4 @@ export class MockPaymentProvider {
       clientSecret: `mock_secret_${uuidv4()}`
     };
   }
-
-  /**
-   * Simulates checking the real-time status of a transaction on the provider's end.
-   */
-  async getPaymentStatus(providerTxId: string): Promise<'PENDING' | 'CAPTURED' | 'FAILED' | 'CANCELLED'> {
-    console.log(`[MOCK PROVIDER] Checking status for ${providerTxId}`);
-    // In a real system this would call out to the provider API.
-    // Here we just return a static response or randomly simulate states.
-    return 'CAPTURED'; 
-  }
-
-  /**
-   * Simulates a refund.
-   */
-  async refundPayment(providerTxId: string): Promise<boolean> {
-    console.log(`[MOCK PROVIDER] Refunding ${providerTxId}`);
-    return true;
-  }
 }

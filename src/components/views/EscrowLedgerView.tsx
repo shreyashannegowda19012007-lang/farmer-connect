@@ -11,7 +11,7 @@ export function EscrowLedgerView({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <h3>Simulated Escrow Ledger Audit Trail</h3>
-            <p className="muted">Cryptographically verified, double-entry style immutable internal accounting ledger.</p>
+            <p className="muted">Append-only double-entry style simulated internal accounting ledger.</p>
           </div>
           <span className="badge green">{escrowEntries.length} Ledger Records</span>
         </div>

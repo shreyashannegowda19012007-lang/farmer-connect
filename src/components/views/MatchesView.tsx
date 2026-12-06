@@ -16,61 +16,83 @@ export function MatchesView({
   onReqSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   onPurchaseMatch: (produceId: string, requirementId: string, quantity: number) => void;
 }) {
+  const isRequirementView = role === 'BUYER' || role === 'ADMIN';
+
   return (
-    <section className="grid2">
+    <section className={role === 'BUYER' ? 'grid2' : undefined}>
       <div className="card">
-        <h3>{role === 'BUYER' ? 'Smart Requirement Matches' : 'Market Demand for Your Crops'}</h3>
+        <h3>
+          {role === 'BUYER'
+            ? 'Smart Requirement Matches'
+            : role === 'ADMIN'
+              ? 'Platform Requirement Matches'
+              : 'Market Demand for Your Crops'}
+        </h3>
         <p className="muted">
           {role === 'BUYER'
             ? 'Produce listings algorithmically matching your open procurement requirements.'
-            : 'Open commercial buyer requirements matched against your available crops.'}
+            : role === 'ADMIN'
+              ? 'All open buyer requirements paired against available supplier produce.'
+              : 'Open commercial buyer requirements matched against your available crops.'}
         </p>
 
         {matches.length === 0 ? (
           <p className="muted" style={{ padding: '20px 0' }}>
             {role === 'BUYER'
               ? 'No open requirements or matching produce found. Post a requirement to trigger matching!'
-              : 'No open buyer demand found matching your listed crops.'}
+              : isRequirementView
+                ? 'No open buyer requirements to match.'
+                : 'No open buyer demand found matching your listed crops.'}
           </p>
         ) : (
-          matches.map((m, idx) => (
-            <div key={idx} style={{ border: '1px solid #eef0ed', padding: 15, borderRadius: 8, marginBottom: 15 }}>
+          matches.map(m => (
+            <div
+              key={m.requirementId || m.produceId || `${m.crop}-${m.requestedQuantity || m.availableQuantity}`}
+              style={{ border: '1px solid #eef0ed', padding: 15, borderRadius: 8, marginBottom: 15 }}
+            >
               <span className="eyebrow">
-                {role === 'BUYER'
-                  ? `Requirement: ${m.crop} (${m.requestedQuantity} kg)`
-                  : `Your Produce: ${m.crop} (${m.availableQuantity} kg available · ₹${m.price}/kg)`}
+                {isRequirementView
+                  ? `Requirement: ${m.crop}${m.qualityGrade ? ` (${m.qualityGrade})` : ''} · ${m.requestedQuantity || 0} kg${m.buyerName ? ` · Buyer: ${m.buyerName}` : ''}`
+                  : `Your Produce: ${m.crop} (${m.availableQuantity || 0} kg available · ₹${m.price}/kg)`}
               </span>
 
-              {role === 'BUYER' ? (
+              {isRequirementView ? (
                 m.matchedProduce && m.matchedProduce.length > 0 ? (
-                  m.matchedProduce.map(p => (
-                    <div
-                      key={p.produceId}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        marginTop: 10,
-                        padding: 10,
-                        background: '#f8f9f8',
-                        borderRadius: 6
-                      }}
-                    >
-                      <div>
-                        <b>{p.supplierName}</b> ({p.location})<br />
-                        <span className="muted">{p.availableQuantity} kg available · ₹{p.price}/kg</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ fontSize: 12, padding: '6px 12px' }}
-                        onClick={() => onPurchaseMatch(p.produceId, m.requirementId || '', Math.min(m.requestedQuantity || 0, p.availableQuantity))}
-                        disabled={loading}
+                  m.matchedProduce.map(p => {
+                    const orderQty = Math.min(m.requestedQuantity || 0, p.availableQuantity);
+                    return (
+                      <div
+                        key={p.produceId}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginTop: 10,
+                          padding: 10,
+                          background: '#f8f9f8',
+                          borderRadius: 6,
+                          gap: 10,
+                          flexWrap: 'wrap'
+                        }}
                       >
-                        Purchase Match
-                      </button>
-                    </div>
-                  ))
+                        <div>
+                          <b>{p.supplierName}</b> ({p.location})<br />
+                          <span className="muted">{p.availableQuantity} kg available · ₹{p.price}/kg</span>
+                        </div>
+                        {role === 'BUYER' && m.requirementId && orderQty > 0 && (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ fontSize: 12, padding: '6px 12px' }}
+                            onClick={() => onPurchaseMatch(p.produceId, m.requirementId!, orderQty)}
+                            disabled={loading}
+                          >
+                            Purchase Match ({orderQty} kg)
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
                 ) : (
                   <p className="muted" style={{ marginTop: 8 }}>No suppliers currently matching this crop specification.</p>
                 )
@@ -86,7 +108,9 @@ export function MatchesView({
                         marginTop: 10,
                         padding: 10,
                         background: '#f8f9f8',
-                        borderRadius: 6
+                        borderRadius: 6,
+                        gap: 10,
+                        flexWrap: 'wrap'
                       }}
                     >
                       <div>
@@ -123,7 +147,7 @@ export function MatchesView({
               </div>
               <div className="field">
                 <label>Quantity (kg)</label>
-                <input name="qty" type="number" min="1" defaultValue="500" required />
+                <input name="qty" type="number" step="any" min="1" defaultValue="500" required />
               </div>
               <div className="field">
                 <label>Quality Grade</label>
@@ -144,27 +168,33 @@ export function MatchesView({
 
           {myReqs.length > 0 && (
             <div style={{ marginTop: 24 }}>
-              <h4>My Active Requirements</h4>
-              <table className="table" style={{ marginTop: 8 }}>
-                <thead>
-                  <tr>
-                    <th>Crop</th>
-                    <th>Quantity</th>
-                    <th>Grade</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {myReqs.map(r => (
-                    <tr key={r.id}>
-                      <td>{r.crop}</td>
-                      <td>{r.quantity} kg</td>
-                      <td>{r.qualityGrade}</td>
-                      <td><span className="badge green">{r.status}</span></td>
+              <h4>My Requirements</h4>
+              <div className="tablewrap">
+                <table className="table" style={{ marginTop: 8 }}>
+                  <thead>
+                    <tr>
+                      <th>Crop</th>
+                      <th>Quantity</th>
+                      <th>Grade</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {myReqs.map(r => (
+                      <tr key={r.id}>
+                        <td>{r.crop}</td>
+                        <td>{r.quantity} kg</td>
+                        <td>{r.qualityGrade}</td>
+                        <td>
+                          <span className={`badge ${r.status === 'FULFILLED' ? 'blue' : r.status === 'CANCELLED' ? 'red' : 'green'}`}>
+                            {r.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

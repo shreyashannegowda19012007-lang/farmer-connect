@@ -28,7 +28,11 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     }
 
     const token = authHeader.split(' ')[1];
-    const jwtSecret = (ENV.JWT_SECRET || process.env.JWT_SECRET) as string;
+    const jwtSecret = ENV.JWT_SECRET || process.env.JWT_SECRET;
+    if (!jwtSecret || jwtSecret.trim() === '') {
+      console.error('Authentication error: JWT_SECRET is not configured');
+      return res.status(500).json({ success: false, message: 'Internal server error' });
+    }
     const decoded = jwt.verify(token, jwtSecret) as JwtPayload;
 
     const user = await prisma.user.findUnique({

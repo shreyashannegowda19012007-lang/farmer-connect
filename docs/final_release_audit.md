@@ -3,46 +3,25 @@
 **FARMER CONNECT IS A LOCAL SIMULATION AND IS NOT APPROVED FOR HANDLING REAL FUNDS.**
 
 ## 1. Executive Summary
-The Farmer Connect platform has undergone a comprehensive end-to-end security, performance, and API integration audit. The codebase successfully compiles, passes all 49 integration tests, and strictly enforces role-based access control and inventory integrity. The application is certified ready for demonstration at the hackathon, safely isolated from real payment networks. 
+The Farmer Connect platform has undergone a comprehensive security, data-integrity, and codebase remediation audit. All identified backend race conditions, validation gaps, state machine bypasses, frontend state-sync defects, test gaps, and documentation mismatches have been resolved and verified. The application remains safely isolated from real payment networks for demonstration purposes.
 
 ## 2. Features Verified
-- **Farmer Workflow**: Securely register, list produce, edit listings, accept demand matches, and track order fulfillment.
-- **Buyer Workflow**: Authenticate, browse market listings, post custom requirements, order produce directly, and execute simulated escrow payments.
-- **Admin Workflow**: Supervise global platform activity, view the cryptographically verified escrow ledger, and execute authorized escrow releases after verified delivery.
-- **Data Safety**: All calculations occur exclusively server-side. Negative inventory, duplicate order creation, and escrow double-spends are mathematically and structurally prevented via database constraints (`@unique` idempotency keys).
+- **Farmer / FPO Workflow**: Register, log in, list/edit/delete produce, view case-insensitive demand matches, and advance order fulfillment steps up to `IN_TRANSIT`.
+- **Buyer Workflow**: Browse verified marketplace produce, post crop requirements, purchase matched produce (with automatic requirement deduction and `FULFILLED` completion), initiate/simulate payments, lock funds in escrow, and confirm delivery (`IN_TRANSIT → DELIVERED`).
+- **Admin Workflow**: Supervise global platform orders and matches, inspect the append-only simulated escrow ledger, and release locked escrow funds after verified delivery (`DELIVERED`).
+- **Data Safety & Idempotency**: Server-side price calculation, transactional inventory/requirement updates, strict role-based order transitions, and `@unique` idempotency keys preventing duplicate payment intents, escrow locks, and escrow releases.
 
-## 3. Defects Fixed
-- Identified and explicitly labeled AI predictive features and automated matching as "Prototypes" and "Simulations" on the frontend to strictly avoid misrepresentation.
-- Refined the frontend mutation hooks so that accepting an order or modifying inventory immediately triggers a match-list refresh (`fetchMatches()`), preventing buyers from attempting to purchase out-of-date stock.
-- Fortified startup constraints so the backend aggressively fails (`process.exit(1)`) if initialized in a `production` environment without a valid `JWT_SECRET`.
+## 3. Security & Integrity Hardening
+- `helmet` security headers, `/api/auth` rate limiting, 1 MB JSON body limit, malformed JSON `400` handler, and `404` JSON fallback.
+- Strict runtime type, email, numeric, and UUID validation across all routes and services.
+- Order cancellation settles `PENDING`/`AUTHORIZED` payments to `CANCELLED` and `CAPTURED` payments (with or without escrow lock) to `REFUNDED`, while restoring produce and linked requirement quantities.
+- `NODE_ENV=production` requires a 32+ character `JWT_SECRET` and blocks `/api/payments/:id/simulate` (`403`).
 
-## 4. Security Findings
-- **Authentication**: JWT issues secure session tokens. Expiry logic operates flawlessly. Passwords employ secure hashing (`bcrypt`).
-- **Authorization**: Endpoint boundaries strictly deny resource tampering. A farmer cannot spoof a buyer, and neither can access another user's identical role data. Verified via 403 Forbidden integrations tests.
-- **Financial Simulation Boundary**: Payment gateways remain 100% mocked. No Razorpay/Stripe secrets exist in the codebase.
+## 4. Database & Testing
+- Prisma migrations cover all 7 tables (`User`, `Produce`, `Requirement`, `Order`, `OrderEvent`, `Payment`, `EscrowLedger`) plus foreign-key and query indexes.
+- Tests execute against an isolated `test.db` reset before each Vitest run and clean up created test records.
 
-## 5. Database Findings
-- The application relies on `SQLite` with serializable transactions (`prisma.$transaction`).
-- All tests run safely on a dedicated `test.db` instance, preserving `dev.db`. 
-- **PostgreSQL**: A Docker Desktop local networking defect (`npipe`) blocked local PostgreSQL initialization (detailed in Stage 9A docs), so the hackathon deploy relies exclusively on the highly-tested SQLite implementation.
+## 5. Remaining Limitations
+Please consult `docs/known_limitations.md` for architectural constraints (SQLite concurrency, simulated financials, and simulated AI modules) that must be addressed before commercial deployment.
 
-## 6. Test Results
-- **Prisma Compile**: Passed (`npx prisma validate`)
-- **Backend TypeScript**: Passed (`tsc`)
-- **Frontend TypeScript & Build**: Passed (`tsc -b && vite build`)
-- **Vitest Integration Suite**: 49 / 49 Tests Passed. 
-
-## 7. Deployment Requirements
-Please consult `docs/deployment_checklist.md` for environmental injection and build targets required to deploy the Node/React monolith.
-
-## 8. Remaining Limitations
-Please consult `docs/known_limitations.md` for architectural constraints that must be addressed prior to a commercial launch.
-
-## 9. Demonstration Instructions
-1. Navigate to the landing page and click "Explore Demo Accounts" or manually select a role button.
-2. The Buyer dashboard will show real-time market produce. Submit a dummy order.
-3. Advance the tracking status to `IN_TRANSIT` from the Buyer tab, and then `DELIVERED`.
-4. Run the payment and escrow lock sub-widgets.
-5. Log into the `Admin` demo account, view the Escrow Ledger, and manually release the simulated funds to the farmer.
-
-**DISCLAIMER**: The application remains a local simulation. Do not integrate real payment gateways or handle real funds.
+**DISCLAIMER**: The application remains a local simulation. Do not integrate real payment gateways or handle real funds without proper compliance and provider verification.

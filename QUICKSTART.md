@@ -21,7 +21,7 @@ cd ..
 ```
 
 ## 2. Install & Database Bootstrapping
-Install packages, build the database, and inject the demo accounts.
+Install packages, apply Prisma migrations, and inject the demo accounts.
 
 ```bash
 # Install frontend
@@ -32,8 +32,8 @@ cd server
 npm install
 npx prisma generate
 
-# Create SQLite Database
-npx prisma db push
+# Create & migrate SQLite Database
+npx prisma migrate deploy
 
 # Inject Demo Accounts
 npm run seed
@@ -59,15 +59,16 @@ npm run dev
 
 ## 4. Explore the Demo
 Open [http://localhost:5173](http://localhost:5173) in your browser.
-Log in using one of the seeded demo accounts:
+Log in using one of the seeded demo accounts (or use the quick-fill buttons on the Sign In screen):
 
 | Persona | Email | Password |
 | :--- | :--- | :--- |
 | **Farmer** | `farmer@demo.com` | `password123` |
+| **FPO** | `fpo@demo.com` | `password123` |
 | **Buyer** | `buyer@demo.com` | `password123` |
 | **Admin** | `admin@demo.com` | `password123` |
 
 ## Common Troubleshooting
-- **Database Error on Login?** You forgot to run `npm run seed` in the `/server` folder.
+- **Database Error on Login?** Ensure you ran `npx prisma migrate deploy` and `npm run seed` inside `/server`.
 - **CORS Error?** Ensure you are accessing the frontend via `http://localhost:5173`. The backend `.env` restricts access via the `CORS_ORIGINS` variable.
-- **"Database is Locked" Error?** SQLite does not support massive horizontal concurrency. This is a local development restriction. Retry the action.
+- **"Database is Locked" Error?** SQLite does not support massive horizontal concurrency. Retry the request after a moment.

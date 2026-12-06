@@ -18,13 +18,14 @@ export function PaymentWidget({
 
   const refreshPayment = () => {
     apiFetch(`/orders/${order.id}/payment`)
-      .then(res => setPayment(res.data.payment))
+      .then(res => setPayment(res.data.payment || null))
       .catch(() => setPayment(null));
   };
 
   useEffect(() => {
+    setPmtError('');
     refreshPayment();
-  }, [order.id]);
+  }, [order.id, order.status]);
 
   const handleInitPayment = async () => {
     try {
@@ -60,9 +61,23 @@ export function PaymentWidget({
     }
   };
 
+  // Hide payment box for cancelled orders that never had a payment
+  if (order.status === 'CANCELLED' && !payment) {
+    return null;
+  }
+
+  const badgeClass =
+    payment?.status === 'CAPTURED'
+      ? 'green'
+      : payment?.status === 'FAILED' || payment?.status === 'CANCELLED'
+        ? 'red'
+        : payment?.status === 'REFUNDED'
+          ? 'blue'
+          : 'orange';
+
   return (
     <div style={{ marginTop: 15, padding: 15, border: '1px dashed #cfd8d2', borderRadius: 8, background: '#fbfcfb' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
           <span className="eyebrow" style={{ fontSize: 11 }}>Simulated Payment Gateway</span>
           <h5 style={{ margin: '4px 0', fontSize: 14 }}>
@@ -70,7 +85,7 @@ export function PaymentWidget({
           </h5>
         </div>
         {payment && (
-          <span className={`badge ${payment.status === 'CAPTURED' ? 'green' : payment.status === 'FAILED' ? 'red' : 'orange'}`}>
+          <span className={`badge ${badgeClass}`}>
             Payment: {payment.status}
           </span>
         )}
@@ -85,6 +100,7 @@ export function PaymentWidget({
           </p>
           {role === 'BUYER' && order.status !== 'CANCELLED' && (
             <button
+              type="button"
               className="btn"
               style={{ fontSize: 12, padding: '5px 12px' }}
               onClick={handleInitPayment}
@@ -96,14 +112,15 @@ export function PaymentWidget({
         </div>
       ) : (
         <div style={{ marginTop: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
             <span>Transaction Ref: <code style={{ fontSize: 11 }}>{payment.providerTxId || payment.id.substring(0, 10)}</code></span>
             <span>Amount in Paise: {payment.amount}</span>
           </div>
 
-          {payment.status === 'PENDING' && role === 'BUYER' && (
+          {payment.status === 'PENDING' && role === 'BUYER' && order.status !== 'CANCELLED' && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <button
+                type="button"
                 className="btn"
                 style={{ fontSize: 12, padding: '5px 12px' }}
                 onClick={() => handleSimulatePayment(true)}
@@ -112,6 +129,7 @@ export function PaymentWidget({
                 Simulate Bank Success
               </button>
               <button
+                type="button"
                 className="btn light"
                 style={{ fontSize: 12, padding: '5px 12px', color: '#ba3d2d', borderColor: '#ba3d2d' }}
                 onClick={() => handleSimulatePayment(false)}

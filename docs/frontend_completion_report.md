@@ -1,67 +1,48 @@
 # Frontend Completion and API Integration Report
 
 ## Executive Summary
-A comprehensive audit and completion pass of the Farmer Connect React frontend has been successfully executed. The frontend is fully integrated with the backend API, removing all legacy dummy data from real operational workflows. Features that remain mockups (AI forecasts, Computer Vision) have been strictly labeled as "Prototype" or "Simulation" to ensure full transparency for the hackathon deployment. 
-
-The frontend cleanly compiles without any TypeScript or build errors and robustly handles API errors without crashing.
+The Farmer Connect React frontend (`src/`) is modularized into typed components and role-specific views, wired directly to the Express/Prisma backend API. All operational workflows (authentication, produce management, requirements, matching, orders, simulated payments, and escrow ledger) operate against live backend endpoints, while AI prototype views are explicitly labeled as simulations.
 
 ---
 
-## Screens & Integrations Audited
+## Screens & Integrations
 
-### 1. Authentication & Onboarding
-- **Integration**: Linked to `/auth/login` and `/auth/register`. 
-- **Behaviors Verified**: Registration auto-logs the user in successfully. Invalid credentials display clear, parsed error messages without breaking the UI. Tokens are safely stored locally.
-- **Roles**: Registration assigns the correct enum role, which the UI uses to govern routing upon login.
+### 1. Authentication & Session Management (`src/components/Auth.tsx`, `src/lib/api.ts`)
+- Linked to `/auth/login`, `/auth/register`, and `/auth/me`.
+- Registration returns a session token and user profile in a single request.
+- Credentials are not pre-filled on initial mount; optional quick-fill buttons populate demo credentials on demand.
+- `apiFetch` clears expired tokens on `401` responses and redirects to Sign In.
 
-### 2. Dashboard Landing
-- **Integration**: Replaced dummy counts with real lengths drawn from `/produce`, `/orders`, `/escrow`, and `/requirements`.
-- **Behaviors Verified**: KPIs reflect actual user data accurately. Escrow total is dynamically summed from actual escrow ledger queries.
+### 2. Dashboard Home (`src/components/views/DashboardView.tsx`)
+- KPI cards reflect live counts from `/produce`, `/produce/mine`, `/orders`, `/orders/mine`, `/escrow`, and `/requirements/mine`.
 
-### 3. Produce Management (Farmer / FPO)
-- **Integration**: Fully wired to `/produce` and `/produce/mine`.
-- **Behaviors Verified**: Farmers can list, edit (PATCH), and delete their produce. Adding/editing/deleting properly re-fetches inventory and refreshes the global matching state to ensure no stale data.
+### 3. Produce Management (`src/components/views/ProduceView.tsx`, `src/components/EditProduceModal.tsx`)
+- Wired to `/produce/mine`, `POST /produce`, `PATCH /produce/:id`, and `DELETE /produce/:id`.
+- Deleting produce uses an in-app confirmation modal (`ConfirmModal.tsx`).
 
-### 4. Buyer Marketplace (Find Produce)
-- **Integration**: Fetches live data from `/produce`.
-- **Behaviors Verified**: Buyers can filter by crop and quality. "Max Quantity" validation is enforced both client-side (via input max) and server-side.
+### 4. Buyer Marketplace (`src/components/views/FindProduceView.tsx`, `src/components/DirectOrderModal.tsx`)
+- Fetches live available produce from `GET /produce` with crop search and grade filtering.
 
-### 5. Requirements and Matching
-- **Integration**: Linked to `/requirements` and `/matches`.
-- **Behaviors Verified**: Buyers can post requirements. The matching system renders the backend's deterministic algorithm results. Users can click "Purchase Match", which instantly triggers an order via the `/orders` API and updates state.
+### 5. Requirements & Matching (`src/components/views/MatchesView.tsx`)
+- Linked to `/requirements`, `/requirements/mine`, and `/matches`.
+- Buyers can post requirements and purchase matched produce directly via `POST /orders` (with `requirementId`).
+- Farmers/FPOs view demand matched against their crops; Admins view platform-wide requirement matches.
 
-### 6. Orders and Logistics Traceability
-- **Integration**: Tied to `/orders`, `/orders/mine`, `/orders/:id/status`, and `/orders/:id/events`.
-- **Behaviors Verified**: Real-time status progression (PENDING → CONFIRMED → IN_TRANSIT → DELIVERED). Buyers cannot advance status past CONFIRMED, matching real logistics rules. Timelines use real server timestamp data.
+### 6. Orders & Logistics Traceability (`src/components/views/OrdersView.tsx`)
+- Linked to `/orders`, `/orders/mine`, and `PATCH /orders/:id/status`.
+- Suppliers (`FARMER` / `FPO`) advance orders from `PENDING` up to `IN_TRANSIT`.
+- Buyers confirm receipt (`IN_TRANSIT → DELIVERED`) and can cancel orders while `PENDING` or `CONFIRMED`.
+- Order timelines (`OrderEvent[]`) are included in order queries without N+1 requests.
 
-### 7. Payment and Escrow Simulation
-- **Integration**: Wired to `/payments`, `/payments/:id/simulate`, `/escrow/lock`, `/escrow/release`.
-- **Behaviors Verified**: Sub-widgets handle individual simulated states perfectly.
-  - Buyer initiates payment intent.
-  - Buyer simulates Bank Success/Failure.
-  - Buyer locks funds into Escrow.
-  - Admin (and ONLY Admin) sees the "Release to Supplier" button when the order hits `DELIVERED`.
-
----
-
-## Prototype Features (Clearly Labeled)
-To avoid fabricated claims for the hackathon, the following features remain mockups but are strictly labeled in the UI as **Simulation / Prototype**:
-- **AI Demand Forecast**: Chart and weights are mocked. Labeled "Prototype statistical model".
-- **Price Intelligence**: Holds fixed recommendation. Labeled "Simulation".
-- **Computer Vision Quality Grading**: Simulates an image upload and provides a fixed "Grade A" report. Labeled "AI COMPUTER VISION REPORT (Simulation)".
-- **AgriFlow Assistant Chat**: Simulated floating AI chat.
+### 7. Payment & Escrow Simulation (`src/components/PaymentWidget.tsx`, `src/components/EscrowWidget.tsx`)
+- Linked to `/orders/:id/payment`, `/orders/:id/escrow`, `/payments`, `/payments/:id/simulate`, `/escrow/lock`, and `/escrow/release`.
+- Widgets re-sync automatically when `order.status` or `payment.status` changes, including showing `ESCROW_CANCELLED` records on cancelled orders.
+- Only `ADMIN` sees and triggers **Release Escrow to Supplier** once an order is `DELIVERED`.
 
 ---
 
-## Reliability and UX Enhancements
-- **Global Error Handling**: Added `apiFetch` wrapper that safely catches 4xx/5xx responses and bubbles up the backend's JSON error message, displaying it in a top-level alert box.
-- **Duplicate Submit Prevention**: All forms use `disabled={loading}` during fetch operations to prevent race conditions or double-ordering.
-- **Session Protection**: `useEffect` on mount triggers `/auth/me`. If the token is expired/invalid, it cleanly wipes `localStorage` and routes to the landing page.
-- **Responsiveness**: UI scales safely to mobile viewport widths using grid fallbacks.
-
-## Build Results
-- **TypeScript**: 0 errors across 2,146 transformed modules.
-- **Vite Build**: Succeeded (`dist` folder generated successfully). 
-
-## Conclusion
-The Farmer Connect frontend is production-ready for the hackathon constraints. It provides a cohesive, reliable interface for all roles without faking any critical operational data.
+## Prototype Features (Clearly Labeled as Simulation)
+- **AI Demand Forecast** (`ForecastView.tsx`): Uses simulated demand trend data and factor weights.
+- **AI Price Intelligence** (`PriceView.tsx`, `Chart.tsx`): Displays simulated ₹/kg price trend (`₹25.5–₹31.0/kg`) and a simulated `HOLD` recommendation.
+- **Computer Vision Quality Grading** (`QualityView.tsx`): Simulates grading analysis for uploaded image files (`AI COMPUTER VISION REPORT (SIMULATION)`).
+- **Farmer Connect Assistant** (`ChatAssistant.tsx`): Keyword-aware simulated assistant widget.

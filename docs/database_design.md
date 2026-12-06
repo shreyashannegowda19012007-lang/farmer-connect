@@ -1,68 +1,63 @@
 # Database Design: Farmer Connect
 
-This document outlines the Prisma schema design for the application, addressing the core workflows identified in the audit.
+This document outlines the Prisma schema design for the application (`server/prisma/schema.prisma`).
 
 ## 1. Entities & Relationships
 
 ### `User`
 Represents the actors in the system (Farmers, FPOs, Buyers, Admins).
 - **Primary Key:** `id` (UUID)
-- **Fields:** `email` (Unique), `passwordHash`, `name`, `location`, `createdAt`, `updatedAt`.
-- **Enums:** `Role` (FARMER, FPO, BUYER, ADMIN).
+- **Fields:** `email` (Unique), `passwordHash`, `name`, `location`, `role` (`FARMER`, `FPO`, `BUYER`, `ADMIN`), `createdAt`, `updatedAt`.
 - **Relationships:**
-  - One-to-Many with `Produce` (as the supplier).
-  - One-to-Many with `Requirement` (as the buyer).
-  - One-to-Many with `Order` (as the buyer).
-  - One-to-Many with `Order` (as the supplier).
+  - One-to-Many with `Produce` (as supplier), `Requirement` (as buyer), `Order` (`OrderBuyer` / `OrderSupplier`), `Payment`, and `EscrowLedger` (`EscrowBuyer` / `EscrowSupplier`).
 
 ### `Produce`
 Represents the inventory added by Farmers or FPOs.
 - **Primary Key:** `id` (UUID)
-- **Fields:** `crop` (String), `quantity` (Float), `harvestDate` (DateTime), `location` (String), `qualityGrade` (String), `expectedPrice` (Float), `createdAt`, `updatedAt`.
-- **Enums:** `ProduceStatus` (AVAILABLE, COMMITTED, SOLD).
-- **Relationships:**
-  - Belongs to `User` (supplierId).
-  - One-to-Many with `Order` (a single produce batch might be partially fulfilled by multiple orders).
+- **Fields:** `supplierId`, `crop` (String), `quantity` (Float), `harvestDate` (DateTime), `location` (String), `qualityGrade` (String), `expectedPrice` (Float), `status` (`AVAILABLE`, `COMMITTED`, `SOLD`), `createdAt`, `updatedAt`.
+- **Indexes:** `supplierId`, `(status, quantity)`, `crop`.
 
 ### `Requirement`
-Represents the demand posted by Buyers.
+Represents the procurement demand posted by Buyers.
 - **Primary Key:** `id` (UUID)
-- **Fields:** `crop` (String), `quantity` (Float), `qualityGrade` (String), `deliveryLocation` (String), `createdAt`, `updatedAt`.
-- **Enums:** `RequirementStatus` (OPEN, FULFILLED, CANCELLED).
-- **Relationships:**
-  - Belongs to `User` (buyerId).
-  - One-to-Many with `Order` (a requirement can be fulfilled by multiple orders).
+- **Fields:** `buyerId`, `crop` (String), `quantity` (Float), `qualityGrade` (String), `deliveryLocation` (String), `status` (`OPEN`, `FULFILLED`, `CANCELLED`), `createdAt`, `updatedAt`.
+- **Indexes:** `buyerId`, `(status, quantity)`, `crop`.
 
 ### `Order`
-Represents the transaction/match between a Buyer's Requirement and a Supplier's Produce.
+Represents an order placed by a Buyer against a Supplier's Produce (optionally linked to a `Requirement`).
 - **Primary Key:** `id` (UUID)
-- **Fields:** `agreedQuantity` (Float), `agreedPrice` (Float), `createdAt`, `updatedAt`.
-- **Enums:** `OrderStatus` (PENDING, CONFIRMED, PICKUP, IN_TRANSIT, DELIVERED).
-- **Relationships:**
-  - Belongs to `User` (buyerId).
-  - Belongs to `User` (supplierId).
-  - Belongs to `Produce` (produceId).
-  - Belongs to `Requirement` (requirementId) - optional, as an order might be placed without a prior requirement posting.
-  - One-to-Many with `OrderEvent` (Traceability timeline).
+- **Fields:** `produceId`, `requirementId` (optional), `buyerId`, `supplierId`, `agreedQuantity` (Float), `agreedPrice` (Float), `status` (`PENDING`, `CONFIRMED`, `PROCESSING`, `PICKUP`, `IN_TRANSIT`, `DELIVERED`, `CANCELLED`), `createdAt`, `updatedAt`.
+- **Indexes:** `buyerId`, `supplierId`, `produceId`, `requirementId`, `status`.
+- **Relationships:** Has many `OrderEvent`, `Payment`, and `EscrowLedger` records.
 
 ### `OrderEvent`
-Represents the timeline of events for traceability (e.g., "Harvested", "Quality checked", "In Transit").
+Represents the audit timeline of order and payment events.
 - **Primary Key:** `id` (UUID)
-- **Fields:** `status` (OrderStatus), `description` (String), `location` (String), `createdAt`.
-- **Relationships:**
-  - Belongs to `Order` (orderId).
+- **Fields:** `orderId`, `status`, `description`, `location` (optional), `createdAt`.
+- **Indexes:** `orderId`.
+
+### `Payment`
+Represents a simulated payment intent and settlement state for an order.
+- **Primary Key:** `id` (UUID)
+- **Fields:** `orderId`, `buyerId`, `amount` (Int, stored in paise), `currency` (`INR`), `status` (`PENDING`, `AUTHORIZED`, `CAPTURED`, `FAILED`, `CANCELLED`, `REFUNDED`), `provider` (`MOCK_PROVIDER`), `providerTxId`, `idempotencyKey` (Unique), `failureReason`, `createdAt`, `updatedAt`, `completedAt`.
+- **Indexes:** `orderId`, `buyerId`, `status`.
+
+### `EscrowLedger`
+Append-only double-entry style simulated ledger for fund locks, releases, and cancellation refunds.
+- **Primary Key:** `id` (UUID)
+- **Fields:** `orderId`, `paymentId`, `buyerId`, `supplierId`, `entryType` (`ESCROW_LOCKED`, `ESCROW_RELEASED`, `ESCROW_CANCELLED`, `SIMULATED_REFUND`), `amount` (Int, paise), `currency` (`INR`), `direction` (`CREDIT`, `DEBIT`), `idempotencyKey` (Unique), `description`, `createdAt`.
+- **Constraints & Indexes:** Composite unique `@@unique([paymentId, entryType])`; indexes on `orderId`, `buyerId`, `supplierId`.
 
 ## 2. Constraints & Data Integrity
-- **Foreign Keys:** Prevent deletion of a `User` if they have associated `Orders`.
-- **Validation:** Quantities and prices must be positive (enforced at the application level, though Prisma Types help structure it).
-- **Consistency:** An `Order` creation must deduct the `agreedQuantity` from the `Produce` available quantity. This requires database transactions (supported by Prisma).
+- **Foreign Keys:** Prevent deletion of `User`, `Produce`, or `Order` records when referenced by dependent records (`ON DELETE RESTRICT`).
+- **Validation:** Positive quantities/prices, valid UUIDs, and string types are enforced at the application layer (`server/src/utils/validation.ts`).
+- **Consistency:** Order creation and cancellation run inside `prisma.$transaction`, atomically updating `Produce`, `Requirement`, `Payment`, `OrderEvent`, and `EscrowLedger`.
 
-## 3. Local Development (SQLite)
-- **Current Database Provider:** SQLite for local development (as a fallback due to lack of local PostgreSQL environment).
-- **Database URL Format:** `DATABASE_URL="file:./dev.db"`
-- **Migration Command:** `npx prisma migrate dev --name init`
-- **Seed Command:** `npx prisma db seed`
+## 3. Local Development & Migrations (SQLite)
+- **Database Provider:** SQLite (`DATABASE_URL="file:./dev.db"`)
+- **Apply Migrations:** `npx prisma migrate deploy`
+- **Seed Command:** `npm run seed` (runs `npx prisma db seed`)
 
-## 4. SQLite Schema Limitations & PostgreSQL Considerations
-- **No Enum Support:** SQLite does not support native database enums. `Role`, `ProduceStatus`, `RequirementStatus`, and `OrderStatus` were converted to `String` fields with defaults. Application-level validation is required to ensure only valid string values are saved.
-- **Production Recommendation:** PostgreSQL should be used for production or any multi-user deployment to regain native enum support, better concurrency, and advanced features (like geospatial querying for route optimization). When switching back to PostgreSQL for production, the schema will need to be reverted to use Prisma `enum` types.
+## 4. SQLite Schema Limitations & PostgreSQL Migration Path
+- **No Native Enum Support:** SQLite does not support native database enums, so `role` and status columns use `String` fields validated in application code.
+- **Production Recommendation:** Moving to PostgreSQL requires updating `datasource db` provider to `postgresql`, converting string role/status fields to Prisma `enum`s, regenerating migrations, and adding row-level locking (`SELECT ... FOR UPDATE`) where needed for high concurrency.

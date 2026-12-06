@@ -1,27 +1,55 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Produce } from '../types';
 
 export function EditProduceModal({
   produce,
   loading,
   onClose,
-  onChange,
-  onSubmit,
+  onSave,
 }: {
   produce: Produce;
   loading: boolean;
   onClose: () => void;
-  onChange: (updated: Produce) => void;
-  onSubmit: (e: React.FormEvent) => void;
+  onSave: (id: string, data: { quantity: number; expectedPrice: number; status: Produce['status'] }) => void;
 }) {
+  const [quantity, setQuantity] = useState(String(produce.quantity));
+  const [expectedPrice, setExpectedPrice] = useState(String(produce.expectedPrice));
+  const [status, setStatus] = useState<Produce['status']>(produce.status);
+
+  useEffect(() => {
+    setQuantity(String(produce.quantity));
+    setExpectedPrice(String(produce.expectedPrice));
+    setStatus(produce.status);
+  }, [produce]);
+
+  const parsedQty = Number(quantity);
+  const parsedPrice = Number(expectedPrice);
+  const isValid =
+    quantity.trim() !== '' &&
+    expectedPrice.trim() !== '' &&
+    Number.isFinite(parsedQty) &&
+    parsedQty > 0 &&
+    Number.isFinite(parsedPrice) &&
+    parsedPrice > 0;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValid) return;
+    onSave(produce.id, {
+      quantity: parsedQty,
+      expectedPrice: parsedPrice,
+      status,
+    });
+  };
+
   return (
-    <div className="modal-overlay">
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="edit-produce-title">
       <div className="modal-box">
         <div className="modal-header">
-          <h3>Edit Produce Listing</h3>
-          <button type="button" className="close-btn" onClick={onClose}>×</button>
+          <h3 id="edit-produce-title">Edit Produce Listing</h3>
+          <button type="button" className="close-btn" aria-label="Close modal" onClick={onClose}>×</button>
         </div>
-        <form onSubmit={onSubmit}>
+        <form onSubmit={handleSubmit}>
           <div className="field" style={{ marginBottom: 12 }}>
             <label>Crop</label>
             <input value={produce.crop} disabled />
@@ -30,9 +58,10 @@ export function EditProduceModal({
             <label>Quantity (kg)</label>
             <input
               type="number"
-              min="1"
-              value={produce.quantity}
-              onChange={e => onChange({ ...produce, quantity: Number(e.target.value) })}
+              step="any"
+              min="0.01"
+              value={quantity}
+              onChange={e => setQuantity(e.target.value)}
               required
             />
           </div>
@@ -40,17 +69,18 @@ export function EditProduceModal({
             <label>Expected Price (₹/kg)</label>
             <input
               type="number"
-              min="1"
-              value={produce.expectedPrice}
-              onChange={e => onChange({ ...produce, expectedPrice: Number(e.target.value) })}
+              step="any"
+              min="0.01"
+              value={expectedPrice}
+              onChange={e => setExpectedPrice(e.target.value)}
               required
             />
           </div>
           <div className="field" style={{ marginBottom: 16 }}>
             <label>Listing Status</label>
             <select
-              value={produce.status}
-              onChange={e => onChange({ ...produce, status: e.target.value as Produce['status'] })}
+              value={status}
+              onChange={e => setStatus(e.target.value as Produce['status'])}
             >
               <option value="AVAILABLE">AVAILABLE</option>
               <option value="COMMITTED">COMMITTED</option>
@@ -61,7 +91,7 @@ export function EditProduceModal({
             <button type="button" className="btn light" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn" disabled={loading}>
+            <button type="submit" className="btn" disabled={loading || !isValid}>
               {loading ? 'Saving...' : 'Save Changes'}
             </button>
           </div>

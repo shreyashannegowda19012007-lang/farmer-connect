@@ -6,29 +6,41 @@ import jwt from 'jsonwebtoken';
 
 describe('HTTP API Security & Integration Tests', () => {
   let buyerToken: string;
+  let otherBuyerToken: string;
   let farmerToken: string;
   let adminToken: string;
   let buyerId: string;
+  let otherBuyerId: string;
   let farmerId: string;
   let orderId: string;
+  let deliveredOrderId: string;
   let produceId: string;
   let paymentId: string;
-  let fakeBuyerToken: string;
 
   beforeAll(async () => {
-    const buyer = await prisma.user.findFirst({ where: { role: 'BUYER' } });
-    const farmer = await prisma.user.findFirst({ where: { role: 'FARMER' } });
-    const admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-    
+    const buyer = await prisma.user.findFirst({ where: { email: 'buyer@demo.com' } });
+    const farmer = await prisma.user.findFirst({ where: { email: 'farmer@demo.com' } });
+    const admin = await prisma.user.findFirst({ where: { email: 'admin@demo.com' } });
+
     if (!buyer || !farmer || !admin) throw new Error('Missing seed users');
     buyerId = buyer.id;
     farmerId = farmer.id;
 
-    const secret = process.env.JWT_SECRET || 'fallback_secret';
+    const otherBuyer = await prisma.user.create({
+      data: {
+        email: `other-buyer-${Date.now()}@test.com`,
+        passwordHash: 'hash',
+        name: 'Other Buyer',
+        role: 'BUYER'
+      }
+    });
+    otherBuyerId = otherBuyer.id;
+
+    const secret = process.env.JWT_SECRET!;
     buyerToken = jwt.sign({ userId: buyer.id, role: buyer.role }, secret, { expiresIn: '1h' });
+    otherBuyerToken = jwt.sign({ userId: otherBuyer.id, role: otherBuyer.role }, secret, { expiresIn: '1h' });
     farmerToken = jwt.sign({ userId: farmer.id, role: farmer.role }, secret, { expiresIn: '1h' });
     adminToken = jwt.sign({ userId: admin.id, role: admin.role }, secret, { expiresIn: '1h' });
-    fakeBuyerToken = jwt.sign({ userId: 'some-other-id', role: 'BUYER' }, secret, { expiresIn: '1h' });
 
     const produce = await prisma.produce.findFirst({ where: { supplierId: farmer.id } });
     if (!produce) throw new Error('Missing produce');
@@ -41,8 +53,16 @@ describe('HTTP API Security & Integration Tests', () => {
   });
 
   afterAll(async () => {
-    // Cleanup created test data to prevent accumulation
-    await prisma.order.delete({ where: { id: orderId } }).catch(() => {});
+    const createdOrderIds = [orderId, deliveredOrderId].filter(Boolean);
+    if (createdOrderIds.length > 0) {
+      await prisma.escrowLedger.deleteMany({ where: { orderId: { in: createdOrderIds } } });
+      await prisma.payment.deleteMany({ where: { orderId: { in: createdOrderIds } } });
+      await prisma.orderEvent.deleteMany({ where: { orderId: { in: createdOrderIds } } });
+      await prisma.order.deleteMany({ where: { id: { in: createdOrderIds } } });
+    }
+    if (otherBuyerId) {
+      await prisma.user.deleteMany({ where: { id: otherBuyerId } });
+    }
   });
 
   describe('Authentication Middleware', () => {
@@ -59,7 +79,7 @@ describe('HTTP API Security & Integration Tests', () => {
     });
 
     it('should reject expired token (401)', async () => {
-      const secret = process.env.JWT_SECRET || 'fallback_secret';
+      const secret = process.env.JWT_SECRET!;
       const expiredToken = jwt.sign({ userId: buyerId, role: 'BUYER' }, secret, { expiresIn: '-1h' });
       const res = await request(app)
         .get('/api/auth/me')
@@ -80,50 +100,65 @@ describe('HTTP API Security & Integration Tests', () => {
     it('buyer accessing another buyer order (403)', async () => {
       const res = await request(app)
         .get(`/api/orders/${orderId}`)
-        .set('Authorization', `Bearer ${fakeBuyerToken}`);
-      expect(res.status).toBe(401);
+        .set('Authorization', `Bearer ${otherBuyerToken}`);
+      expect(res.status).toBe(403);
     });
 
     it('unauthorized escrow lock attempt by FARMER (403)', async () => {
       const res = await request(app)
         .post('/api/escrow/lock')
         .set('Authorization', `Bearer ${farmerToken}`)
-        .send({ paymentId: 'dummy', idempotencyKey: 'key' });
+        .send({ paymentId: '123e4567-e89b-42d3-a456-426614174000', idempotencyKey: 'key' });
       expect(res.status).toBe(403);
     });
-    
-    it('unauthorized escrow ledger read by fake buyer (403)', async () => {
+
+    it('unauthorized escrow ledger read by another buyer (403)', async () => {
       const res = await request(app)
         .get(`/api/orders/${orderId}/escrow`)
-        .set('Authorization', `Bearer ${fakeBuyerToken}`);
-      expect(res.status).toBe(401);
+        .set('Authorization', `Bearer ${otherBuyerToken}`);
+      expect(res.status).toBe(403);
     });
   });
 
   describe('Validation & Edge Cases', () => {
-    it('missing required fields creates 400', async () => {
+    it('missing required fields returns 400', async () => {
       const res = await request(app)
         .post('/api/orders')
         .set('Authorization', `Bearer ${buyerToken}`)
-        .send({ agreedQuantity: 10 }); // Missing produceId
+        .send({ quantity: 10 }); // Missing produceId
       expect(res.status).toBe(400);
     });
 
-    it('invalid UUID format (404/400)', async () => {
+    it('invalid UUID format returns 400', async () => {
       const res = await request(app)
         .get('/api/orders/not-a-uuid')
         .set('Authorization', `Bearer ${buyerToken}`);
-      // Based on implementation, could be 400 or 404. Prisma handles it as bad query or just finds nothing.
-      expect([400, 404, 500]).toContain(res.status); 
+      expect(res.status).toBe(400);
     });
 
-    it('overselling produce (400)', async () => {
+    it('overselling produce returns 409 Insufficient inventory', async () => {
       const res = await request(app)
         .post('/api/orders')
         .set('Authorization', `Bearer ${buyerToken}`)
-        .send({ produceId, agreedQuantity: 1000 }); // Available is 100
+        .send({ produceId, quantity: 10000 }); // Available is 500
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(/insufficient inventory/i);
+    });
+
+    it('malformed JSON returns 400 JSON error', async () => {
+      const res = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .set('Content-Type', 'application/json')
+        .send('{"broken":');
       expect(res.status).toBe(400);
-      expect(res.body.message).toMatch(/quantity/i);
+      expect(res.body.success).toBe(false);
+    });
+
+    it('unknown route returns 404 JSON error', async () => {
+      const res = await request(app).get('/api/does-not-exist');
+      expect(res.status).toBe(404);
+      expect(res.body.success).toBe(false);
     });
   });
 
@@ -155,6 +190,7 @@ describe('HTTP API Security & Integration Tests', () => {
         .set('Authorization', `Bearer ${buyerToken}`)
         .send({ success: true });
       expect(res.status).toBe(200);
+      expect(res.body.data.payment.status).toBe('CAPTURED');
     });
 
     it('escrow lock successfully created (201)', async () => {
@@ -162,34 +198,37 @@ describe('HTTP API Security & Integration Tests', () => {
         .post('/api/escrow/lock')
         .set('Authorization', `Bearer ${buyerToken}`)
         .send({ paymentId, idempotencyKey: `http-esc-1-${testRunId}` });
-      if (res.status !== 201) console.log(res.body);
       expect(res.status).toBe(201);
       expect(res.body.data.escrowEntry.entryType).toBe('ESCROW_LOCKED');
     });
 
     it('cancelled order payment attempt (400)', async () => {
-      // Cancel order
-      await prisma.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } });
+      const cancelRes = await request(app)
+        .patch(`/api/orders/${orderId}/status`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ status: 'CANCELLED' });
+      expect(cancelRes.status).toBe(200);
+
       const res = await request(app)
         .post('/api/payments')
         .set('Authorization', `Bearer ${buyerToken}`)
         .send({ orderId, idempotencyKey: `http-pmt-2-${testRunId}` });
       expect(res.status).toBe(400);
-      expect(res.body.message).toMatch(/CANCELLED/i);
+      expect(res.body.message).toMatch(/cancelled/i);
     });
   });
 
   describe('Escrow Release & Lifecycle (HTTP)', () => {
-    let deliveredOrderId: string;
     let deliveredPaymentId: string;
     const testReleaseId = Date.now().toString();
 
     beforeAll(async () => {
-      // Create order, payment, capture payment, and lock escrow
-      const order = await prisma.order.create({
-        data: { buyerId, supplierId: farmerId, produceId, agreedPrice: 40, agreedQuantity: 5, status: 'PENDING' }
-      });
-      deliveredOrderId = order.id;
+      const orderRes = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ produceId, quantity: 5 });
+      expect(orderRes.status).toBe(201);
+      deliveredOrderId = orderRes.body.data.order.id;
 
       const pmtRes = await request(app)
         .post('/api/payments')
@@ -225,8 +264,21 @@ describe('HTTP API Security & Integration Tests', () => {
       expect(res.body.message).toMatch(/DELIVERED/i);
     });
 
-    it('admin releases escrow when order is DELIVERED (201)', async () => {
-      await prisma.order.update({ where: { id: deliveredOrderId }, data: { status: 'DELIVERED' } });
+    it('admin releases escrow after full HTTP fulfillment lifecycle (201)', async () => {
+      for (const nextStatus of ['CONFIRMED', 'PROCESSING', 'PICKUP', 'IN_TRANSIT']) {
+        const stepRes = await request(app)
+          .patch(`/api/orders/${deliveredOrderId}/status`)
+          .set('Authorization', `Bearer ${farmerToken}`)
+          .send({ status: nextStatus });
+        expect(stepRes.status).toBe(200);
+      }
+
+      const deliverRes = await request(app)
+        .patch(`/api/orders/${deliveredOrderId}/status`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ status: 'DELIVERED' });
+      expect(deliverRes.status).toBe(200);
+
       const res = await request(app)
         .post('/api/escrow/release')
         .set('Authorization', `Bearer ${adminToken}`)

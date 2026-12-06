@@ -4,11 +4,9 @@ export function ForecastView() {
   return (
     <section className="grid2">
       <div className="card">
-        <div className="topbar">
-          <div>
-            <h3>AI Demand Forecast</h3>
-            <p className="muted">Historical consumption → forward demand simulation</p>
-          </div>
+        <div style={{ marginBottom: 16 }}>
+          <h3>AI Demand Forecast (MT)</h3>
+          <p className="muted">Historical consumption → forward demand simulation</p>
         </div>
         <div className="chart">
           <Chart />

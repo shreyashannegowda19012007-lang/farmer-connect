@@ -8,34 +8,45 @@ describe('Backend Completion & Data Integrity Tests', () => {
   let buyerToken: string;
   let farmer1Token: string;
   let farmer2Token: string;
-  let adminToken: string;
   let buyerId: string;
   let farmer1Id: string;
   let farmer2Id: string;
+  const createdProduceIds: string[] = [];
+  const createdOrderIds: string[] = [];
 
   beforeAll(async () => {
-    // 1. Seed or find users
-    let buyer = await prisma.user.findFirst({ where: { email: 'buyer.completion@demo.com' } });
-    if (!buyer) buyer = await prisma.user.create({ data: { email: 'buyer.completion@demo.com', passwordHash: 'hash', name: 'Buyer C', role: 'BUYER' } });
-    
-    let farmer1 = await prisma.user.findFirst({ where: { email: 'farmer1.completion@demo.com' } });
-    if (!farmer1) farmer1 = await prisma.user.create({ data: { email: 'farmer1.completion@demo.com', passwordHash: 'hash', name: 'Farmer 1C', role: 'FARMER' } });
-
-    let farmer2 = await prisma.user.findFirst({ where: { email: 'farmer2.completion@demo.com' } });
-    if (!farmer2) farmer2 = await prisma.user.create({ data: { email: 'farmer2.completion@demo.com', passwordHash: 'hash', name: 'Farmer 2C', role: 'FARMER' } });
-
-    let admin = await prisma.user.findFirst({ where: { email: 'admin.completion@demo.com' } });
-    if (!admin) admin = await prisma.user.create({ data: { email: 'admin.completion@demo.com', passwordHash: 'hash', name: 'Admin C', role: 'ADMIN' } });
+    const ts = Date.now();
+    const buyer = await prisma.user.create({
+      data: { email: `buyer.completion.${ts}@demo.com`, passwordHash: 'hash', name: 'Buyer C', role: 'BUYER' }
+    });
+    const farmer1 = await prisma.user.create({
+      data: { email: `farmer1.completion.${ts}@demo.com`, passwordHash: 'hash', name: 'Farmer 1C', role: 'FARMER' }
+    });
+    const farmer2 = await prisma.user.create({
+      data: { email: `farmer2.completion.${ts}@demo.com`, passwordHash: 'hash', name: 'Farmer 2C', role: 'FARMER' }
+    });
 
     buyerId = buyer.id;
     farmer1Id = farmer1.id;
     farmer2Id = farmer2.id;
 
-    const secret = process.env.JWT_SECRET || 'fallback_secret';
+    const secret = process.env.JWT_SECRET!;
     buyerToken = jwt.sign({ userId: buyer.id, role: buyer.role }, secret, { expiresIn: '1h' });
     farmer1Token = jwt.sign({ userId: farmer1.id, role: farmer1.role }, secret, { expiresIn: '1h' });
     farmer2Token = jwt.sign({ userId: farmer2.id, role: farmer2.role }, secret, { expiresIn: '1h' });
-    adminToken = jwt.sign({ userId: admin.id, role: admin.role }, secret, { expiresIn: '1h' });
+  });
+
+  afterAll(async () => {
+    if (createdOrderIds.length > 0) {
+      await prisma.escrowLedger.deleteMany({ where: { orderId: { in: createdOrderIds } } });
+      await prisma.payment.deleteMany({ where: { orderId: { in: createdOrderIds } } });
+      await prisma.orderEvent.deleteMany({ where: { orderId: { in: createdOrderIds } } });
+      await prisma.order.deleteMany({ where: { id: { in: createdOrderIds } } });
+    }
+    if (createdProduceIds.length > 0) {
+      await prisma.produce.deleteMany({ where: { id: { in: createdProduceIds } } });
+    }
+    await prisma.user.deleteMany({ where: { id: { in: [buyerId, farmer1Id, farmer2Id] } } });
   });
 
   describe('Authorization & Produce', () => {
@@ -48,6 +59,7 @@ describe('Backend Completion & Data Integrity Tests', () => {
         .send({ crop: 'Tomatoes', quantity: 100, harvestDate: '2027-01-01', location: 'Farm', qualityGrade: 'A', expectedPrice: 50 });
       expect(res.status).toBe(201);
       f1ProduceId = res.body.data.produce.id;
+      createdProduceIds.push(f1ProduceId);
     });
 
     it('farmer2 cannot modify farmer1 produce', async () => {
@@ -75,6 +87,7 @@ describe('Backend Completion & Data Integrity Tests', () => {
         data: { supplierId: farmer1Id, crop: 'Onions', quantity: 200, harvestDate: new Date(), location: 'Farm', qualityGrade: 'A', expectedPrice: 30 }
       });
       produceId = produce.id;
+      createdProduceIds.push(produceId);
     });
 
     it('buyer creates order successfully, deducting inventory', async () => {
@@ -84,8 +97,8 @@ describe('Backend Completion & Data Integrity Tests', () => {
         .send({ produceId, quantity: 50 });
       expect(res.status).toBe(201);
       orderId = res.body.data.order.id;
+      createdOrderIds.push(orderId);
 
-      // Database assertion
       const produce = await prisma.produce.findUnique({ where: { id: produceId } });
       expect(produce?.quantity).toBe(150);
     });
@@ -104,16 +117,14 @@ describe('Backend Completion & Data Integrity Tests', () => {
         .send({ status: 'CANCELLED' });
       expect(res.status).toBe(200);
 
-      // Database assertion for inventory
       const produce = await prisma.produce.findUnique({ where: { id: produceId } });
       expect(produce?.quantity).toBe(200);
 
-      // Try cancelling again (duplicate)
       const duplicateRes = await request(app)
         .patch(`/api/orders/${orderId}/status`)
         .set('Authorization', `Bearer ${buyerToken}`)
         .send({ status: 'CANCELLED' });
-      expect(duplicateRes.status).toBe(400); // NO_CHANGE
+      expect(duplicateRes.status).toBe(400);
 
       const doubleCheckProduce = await prisma.produce.findUnique({ where: { id: produceId } });
       expect(doubleCheckProduce?.quantity).toBe(200);

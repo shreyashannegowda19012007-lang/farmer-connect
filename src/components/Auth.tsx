@@ -6,13 +6,23 @@ import { User } from '../types';
 export function Auth({ enter }: { enter: (u: User) => void }) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('password123');
+  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<'FARMER' | 'BUYER' | 'FPO'>('FARMER');
   const [location, setLocation] = useState('');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const switchTab = (nextTab: 'login' | 'register') => {
+    setTab(nextTab);
+    setEmail('');
+    setPassword('');
+    setName('');
+    setLocation('');
+    setError('');
+    setSuccessMsg('');
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,12 +46,16 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
     setError('');
     setSuccessMsg('');
     try {
-      await apiFetch('/auth/register', {
+      const res = await apiFetch('/auth/register', {
         method: 'POST',
-        data: { email, password, name, role, location: location || 'India' }
+        data: {
+          email,
+          password,
+          name,
+          role,
+          location: location.trim() || undefined,
+        }
       });
-      setSuccessMsg('Account created successfully! Signing in...');
-      const res = await apiFetch('/auth/login', { method: 'POST', data: { email, password } });
       setToken(res.data.token);
       enter(res.data.user);
     } catch (err: any) {
@@ -52,9 +66,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
   };
 
   const autofill = (em: string) => {
+    setTab('login');
     setEmail(em);
     setPassword('password123');
     setError('');
+    setSuccessMsg('');
   };
 
   return (
@@ -69,14 +85,14 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
           <button
             type="button"
             className={`tab-btn ${tab === 'login' ? 'active' : ''}`}
-            onClick={() => { setTab('login'); setError(''); setSuccessMsg(''); }}
+            onClick={() => switchTab('login')}
           >
             Sign In
           </button>
           <button
             type="button"
             className={`tab-btn ${tab === 'register' ? 'active' : ''}`}
-            onClick={() => { setTab('register'); setError(''); setSuccessMsg(''); }}
+            onClick={() => switchTab('register')}
           >
             Create Account
           </button>
@@ -87,7 +103,7 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
 
         <div style={{ marginBottom: 20 }}>
           <span className="muted" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
-            Demo Quick-Fill:
+            Demo Quick-Fill (password: password123):
           </span>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn light" onClick={() => autofill('farmer@demo.com')} style={{ fontSize: 12 }}>
@@ -123,10 +139,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
                 type="password"
                 required
                 value={password}
+                placeholder="Enter your password"
                 onChange={e => setPassword(e.target.value)}
               />
             </div>
-            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
+            <button type="submit" className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
               {loading ? 'Authenticating...' : 'Sign In'}
             </button>
           </form>
@@ -178,10 +195,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
                 required
                 minLength={8}
                 value={password}
+                placeholder="Minimum 8 characters"
                 onChange={e => setPassword(e.target.value)}
               />
             </div>
-            <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
+            <button type="submit" className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
               {loading ? 'Creating Account...' : 'Register'}
             </button>
           </form>

@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { authenticate, authorize } from '../middleware/auth';
 import { PaymentService } from '../services/paymentService';
 import { prisma } from '../prismaClient';
-import { isValidUUID } from '../utils/validation';
+import { ENV } from '../config/env';
+import { isNonEmptyString, isValidUUID } from '../utils/validation';
 
 const router = Router();
 const paymentService = new PaymentService();
@@ -13,11 +14,11 @@ router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
     const { orderId, idempotencyKey } = req.body;
 
-    if (!orderId || !idempotencyKey || typeof idempotencyKey !== 'string') {
-      return res.status(400).json({ success: false, message: 'orderId and idempotencyKey are required' });
+    if (!isValidUUID(orderId) || !isNonEmptyString(idempotencyKey)) {
+      return res.status(400).json({ success: false, message: 'Valid orderId and idempotencyKey are required' });
     }
-    
-    if (idempotencyKey.trim() === '' || idempotencyKey.length > 100) {
+
+    if (idempotencyKey.length > 100) {
       return res.status(400).json({ success: false, message: 'Invalid idempotencyKey length' });
     }
 
@@ -29,6 +30,9 @@ router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
     if (error.message === 'UNAUTHORIZED_BUYER') return res.status(403).json({ success: false, message: 'Not authorized to pay for this order' });
     if (error.message === 'ORDER_CANCELLED') return res.status(400).json({ success: false, message: 'Cannot pay for a cancelled order' });
     if (error.message === 'IDEMPOTENCY_MISMATCH') return res.status(409).json({ success: false, message: 'Idempotency key mismatch with different payload' });
+    if (error.message === 'CONCURRENT_PAYMENT_CONFLICT' || error.code === 'P2002') {
+      return res.status(409).json({ success: false, message: 'Concurrent payment conflict, please retry' });
+    }
 
     console.error('Payment creation error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
@@ -101,7 +105,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // DEVELOPMENT ONLY: Simulates a webhook from the mock provider
 router.post('/:id/simulate', authenticate, async (req, res) => {
   try {
-    if (process.env.NODE_ENV === 'production') {
+    if (ENV.NODE_ENV === 'production' || process.env.NODE_ENV === 'production') {
       return res.status(403).json({ success: false, message: 'Simulation endpoint is disabled in production' });
     }
 
@@ -131,7 +135,8 @@ router.post('/:id/simulate', authenticate, async (req, res) => {
     res.json({ success: true, message: 'Simulation complete', data: { payment: updatedPayment } });
   } catch (error: any) {
     if (error.message === 'PAYMENT_NOT_FOUND') return res.status(404).json({ success: false, message: 'Payment not found' });
-    if (error.message === 'PAYMENT_ALREADY_PROCESSED') return res.status(400).json({ success: false, message: 'Payment already completed or refunded' });
+    if (error.message === 'ORDER_CANCELLED') return res.status(400).json({ success: false, message: 'Cannot simulate payment for a cancelled order' });
+    if (error.message === 'PAYMENT_ALREADY_PROCESSED') return res.status(400).json({ success: false, message: 'Payment already completed or finalized' });
 
     console.error('Simulation error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
