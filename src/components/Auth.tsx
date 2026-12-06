@@ -1,18 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Leaf } from 'lucide-react';
 import { apiFetch, setToken } from '../lib/api';
 import { User } from '../types';
 
-export function Auth({ enter }: { enter: (u: User) => void }) {
+export function Auth({
+  enter,
+  initialNotice = '',
+}: {
+  enter: (u: User) => void;
+  initialNotice?: string;
+}) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<'FARMER' | 'BUYER' | 'FPO'>('FARMER');
   const [location, setLocation] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialNotice);
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialNotice) {
+      setError(initialNotice);
+    }
+  }, [initialNotice]);
 
   const switchTab = (nextTab: 'login' | 'register') => {
     setTab(nextTab);
@@ -30,7 +42,10 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
     setError('');
     setSuccessMsg('');
     try {
-      const res = await apiFetch('/auth/login', { method: 'POST', data: { email, password } });
+      const res = await apiFetch('/auth/login', {
+        method: 'POST',
+        data: { email: email.trim(), password }
+      });
       setToken(res.data.token);
       enter(res.data.user);
     } catch (err: any) {
@@ -49,9 +64,9 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
       const res = await apiFetch('/auth/register', {
         method: 'POST',
         data: {
-          email,
+          email: email.trim(),
           password,
-          name,
+          name: name.trim(),
           role,
           location: location.trim() || undefined,
         }
@@ -98,8 +113,8 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
           </button>
         </div>
 
-        {error && <div className="alert-box error">{error}</div>}
-        {successMsg && <div className="alert-box success">{successMsg}</div>}
+        {error && <div className="alert-box error" role="alert">{error}</div>}
+        {successMsg && <div className="alert-box success" role="status">{successMsg}</div>}
 
         <div style={{ marginBottom: 20 }}>
           <span className="muted" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
@@ -124,9 +139,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
         {tab === 'login' ? (
           <form onSubmit={handleLogin}>
             <div className="field" style={{ marginBottom: 12 }}>
-              <label>Email Address</label>
+              <label htmlFor="auth-login-email">Email Address</label>
               <input
+                id="auth-login-email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 placeholder="you@domain.com"
@@ -134,9 +151,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
               />
             </div>
             <div className="field" style={{ marginBottom: 16 }}>
-              <label>Password</label>
+              <label htmlFor="auth-login-password">Password</label>
               <input
+                id="auth-login-password"
                 type="password"
+                autoComplete="current-password"
                 required
                 value={password}
                 placeholder="Enter your password"
@@ -151,9 +170,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
           <form onSubmit={handleRegister}>
             <div className="formgrid">
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Full Name</label>
+                <label htmlFor="auth-reg-name">Full Name</label>
                 <input
+                  id="auth-reg-name"
                   type="text"
+                  autoComplete="name"
                   required
                   value={name}
                   placeholder="Ramesh Kumar"
@@ -161,16 +182,17 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
                 />
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Role</label>
-                <select value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO')}>
+                <label htmlFor="auth-reg-role">Role</label>
+                <select id="auth-reg-role" value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO')}>
                   <option value="FARMER">Farmer</option>
                   <option value="BUYER">Commercial Buyer</option>
                   <option value="FPO">Farmer Producer Org (FPO)</option>
                 </select>
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Location</label>
+                <label htmlFor="auth-reg-location">Location</label>
                 <input
+                  id="auth-reg-location"
                   type="text"
                   value={location}
                   placeholder="e.g. Kolar, Karnataka"
@@ -178,9 +200,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
                 />
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Email Address</label>
+                <label htmlFor="auth-reg-email">Email Address</label>
                 <input
+                  id="auth-reg-email"
                   type="email"
+                  autoComplete="email"
                   required
                   value={email}
                   placeholder="name@domain.com"
@@ -189,9 +213,11 @@ export function Auth({ enter }: { enter: (u: User) => void }) {
               </div>
             </div>
             <div className="field" style={{ marginBottom: 16 }}>
-              <label>Password (Minimum 8 chars)</label>
+              <label htmlFor="auth-reg-password">Password (Minimum 8 chars)</label>
               <input
+                id="auth-reg-password"
                 type="password"
+                autoComplete="new-password"
                 required
                 minLength={8}
                 value={password}

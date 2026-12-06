@@ -24,13 +24,13 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '1mb' }));
 
-// Rate limiting on auth endpoints in non-test environments
+// Rate limiting on login/register attempts in non-test environments (do not throttle /me session checks)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: () => ENV.NODE_ENV === 'test' || process.env.NODE_ENV === 'test',
+  skip: (req) => ENV.NODE_ENV === 'test' || process.env.NODE_ENV === 'test' || req.path === '/me',
   message: { success: false, message: 'Too many authentication attempts, please try again later.' }
 });
 

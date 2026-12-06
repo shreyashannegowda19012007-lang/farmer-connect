@@ -108,6 +108,53 @@ describe('Comprehensive Workflows, Security & Edge Cases', () => {
       });
       expect(res.status).toBe(400);
     });
+
+    it('rejects empty login/register body with 400 (never 500) and blocks ADMIN self-registration', async () => {
+      const emptyLogin = await request(app).post('/api/auth/login');
+      expect(emptyLogin.status).toBe(400);
+
+      const emptyReg = await request(app).post('/api/auth/register');
+      expect(emptyReg.status).toBe(400);
+
+      const adminReg = await request(app).post('/api/auth/register').send({
+        email: `evil-admin-${Date.now()}@test.com`,
+        password: 'password123',
+        name: 'Evil Admin',
+        role: 'ADMIN',
+      });
+      expect(adminReg.status).toBe(400);
+    });
+
+    it('rejects empty Bearer token and alg=none tampered JWT with 401', async () => {
+      const emptyBearer = await request(app).get('/api/auth/me').set('Authorization', 'Bearer   ');
+      expect(emptyBearer.status).toBe(401);
+
+      const algNoneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+      const algNonePayload = Buffer.from(JSON.stringify({ userId: farmerId })).toString('base64url');
+      const forged = `${algNoneHeader}.${algNonePayload}.`;
+      const algNoneRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${forged}`);
+      expect(algNoneRes.status).toBe(401);
+    });
+
+    it('logs in all 4 seeded demo portals (FARMER, FPO, BUYER, ADMIN) and verifies /auth/me', async () => {
+      for (const [email, expectedRole] of [
+        ['farmer@demo.com', 'FARMER'],
+        ['fpo@demo.com', 'FPO'],
+        ['buyer@demo.com', 'BUYER'],
+        ['admin@demo.com', 'ADMIN'],
+      ]) {
+        const loginRes = await request(app).post('/api/auth/login').send({ email, password: 'password123' });
+        expect(loginRes.status).toBe(200);
+        expect(loginRes.body.data.user.role).toBe(expectedRole);
+        expect(loginRes.body.data.token).toBeTruthy();
+
+        const meRes = await request(app)
+          .get('/api/auth/me')
+          .set('Authorization', `Bearer ${loginRes.body.data.token}`);
+        expect(meRes.status).toBe(200);
+        expect(meRes.body.data.user.role).toBe(expectedRole);
+      }
+    });
   });
 
   describe('Input Type & Validation Guards', () => {

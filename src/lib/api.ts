@@ -53,7 +53,10 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
     data = null;
   }
 
-  if (response.status === 401 && token) {
+  const isAuthAttempt =
+    endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/register');
+
+  if (response.status === 401 && token && !isAuthAttempt) {
     clearToken();
     unauthorizedHandler?.();
   }

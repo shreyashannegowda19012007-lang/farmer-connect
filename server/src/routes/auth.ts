@@ -21,7 +21,7 @@ function getJwtSecret(): string {
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
   try {
-    const { email, password, name, role, location } = req.body;
+    const { email, password, name, role, location } = req.body ?? {};
 
     if (!isValidEmail(email) || !isNonEmptyString(password) || !isNonEmptyString(name) || typeof role !== 'string') {
       return res.status(400).json({ success: false, message: 'Valid email, password, name, and role are required' });
@@ -66,7 +66,7 @@ router.post('/register', async (req, res) => {
     const token = jwt.sign(
       { userId: user.id },
       getJwtSecret(),
-      { expiresIn: '24h' }
+      { algorithm: 'HS256', expiresIn: '24h' }
     );
 
     const userPayload = {
@@ -98,7 +98,7 @@ router.post('/register', async (req, res) => {
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
 
     if (!isValidEmail(email) || typeof password !== 'string' || password.length === 0) {
       return res.status(400).json({ success: false, message: 'Valid email and password are required' });
@@ -123,7 +123,7 @@ router.post('/login', async (req, res) => {
     const token = jwt.sign(
       { userId: user.id },
       getJwtSecret(),
-      { expiresIn: '24h' }
+      { algorithm: 'HS256', expiresIn: '24h' }
     );
 
     res.json({

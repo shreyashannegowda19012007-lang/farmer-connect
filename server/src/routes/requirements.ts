@@ -82,7 +82,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // Create new requirement. Permit only BUYER.
 router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
-    const { crop, quantity, qualityGrade, deliveryLocation } = req.body;
+    const { crop, quantity, qualityGrade, deliveryLocation } = req.body ?? {};
 
     if (
       !isNonEmptyString(crop) ||
@@ -119,7 +119,7 @@ router.patch('/:id', authenticate, authorize(['BUYER', 'ADMIN']), async (req, re
     if (!isValidUUID(reqId)) {
       return res.status(400).json({ success: false, message: 'Invalid requirement ID format' });
     }
-    const { crop, quantity, qualityGrade, deliveryLocation, status } = req.body;
+    const { crop, quantity, qualityGrade, deliveryLocation, status } = req.body ?? {};
 
     const existingReq = await prisma.requirement.findUnique({ where: { id: reqId } });
     if (!existingReq) {

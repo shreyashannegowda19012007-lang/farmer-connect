@@ -27,13 +27,16 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
       return res.status(401).json({ success: false, message: 'Unauthorized: Missing or invalid token format' });
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      return res.status(401).json({ success: false, message: 'Unauthorized: Missing or invalid token format' });
+    }
     const jwtSecret = ENV.JWT_SECRET || process.env.JWT_SECRET;
     if (!jwtSecret || jwtSecret.trim() === '') {
       console.error('Authentication error: JWT_SECRET is not configured');
       return res.status(500).json({ success: false, message: 'Internal server error' });
     }
-    const decoded = jwt.verify(token, jwtSecret) as JwtPayload;
+    const decoded = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] }) as JwtPayload;
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },

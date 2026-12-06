@@ -12,7 +12,7 @@ const paymentService = new PaymentService();
 // Creates a new payment for a given order
 router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
-    const { orderId, idempotencyKey } = req.body;
+    const { orderId, idempotencyKey } = req.body ?? {};
 
     if (!isValidUUID(orderId) || !isNonEmptyString(idempotencyKey)) {
       return res.status(400).json({ success: false, message: 'Valid orderId and idempotencyKey are required' });
@@ -114,7 +114,7 @@ router.post('/:id/simulate', authenticate, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid payment ID format' });
     }
 
-    const { success } = req.body;
+    const { success } = req.body ?? {};
     
     if (typeof success !== 'boolean') {
       return res.status(400).json({ success: false, message: 'Boolean success parameter is required' });

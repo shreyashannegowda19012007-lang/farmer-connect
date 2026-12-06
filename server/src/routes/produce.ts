@@ -73,7 +73,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // Create new produce. Permit only FARMER and FPO.
 router.post('/', authenticate, authorize(['FARMER', 'FPO']), async (req, res) => {
   try {
-    const { crop, quantity, harvestDate, location, qualityGrade, expectedPrice } = req.body;
+    const { crop, quantity, harvestDate, location, qualityGrade, expectedPrice } = req.body ?? {};
 
     if (
       !isNonEmptyString(crop) ||
@@ -119,7 +119,7 @@ router.patch('/:id', authenticate, authorize(['FARMER', 'FPO', 'ADMIN']), async 
     if (!isValidUUID(produceId)) {
       return res.status(400).json({ success: false, message: 'Invalid produce ID format' });
     }
-    const { crop, quantity, harvestDate, location, qualityGrade, expectedPrice, status } = req.body;
+    const { crop, quantity, harvestDate, location, qualityGrade, expectedPrice, status } = req.body ?? {};
 
     const existingProduce = await prisma.produce.findUnique({ where: { id: produceId } });
     if (!existingProduce) {

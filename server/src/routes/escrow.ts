@@ -10,7 +10,7 @@ const escrowService = new EscrowService();
 // POST /api/escrow/lock
 router.post('/lock', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
-    const { paymentId, idempotencyKey } = req.body;
+    const { paymentId, idempotencyKey } = req.body ?? {};
 
     if (!isValidUUID(paymentId) || !isNonEmptyString(idempotencyKey)) {
       return res.status(400).json({ success: false, message: 'Valid paymentId and idempotencyKey are required' });
@@ -37,7 +37,7 @@ router.post('/lock', authenticate, authorize(['BUYER']), async (req, res) => {
 // Releases escrow funds to the supplier. Strictly ADMIN only.
 router.post('/release', authenticate, authorize(['ADMIN']), async (req, res) => {
   try {
-    const { paymentId, idempotencyKey } = req.body;
+    const { paymentId, idempotencyKey } = req.body ?? {};
 
     if (!isValidUUID(paymentId) || !isNonEmptyString(idempotencyKey)) {
       return res.status(400).json({ success: false, message: 'Valid paymentId and idempotencyKey are required' });

@@ -558,10 +558,12 @@ export default function App() {
   const [screen, setScreen] = useState<'landing' | 'login' | 'app' | 'loading'>('loading');
   const [user, setUser] = useState<User | null>(null);
   const [page, setPage] = useState('Dashboard');
+  const [authNotice, setAuthNotice] = useState('');
 
   const handleLogout = useCallback(() => {
     clearToken();
     setUser(null);
+    setAuthNotice('');
     setScreen('landing');
     setPage('Dashboard');
     window.location.hash = '';
@@ -572,6 +574,7 @@ export default function App() {
       clearToken();
       setUser(null);
       setPage('Dashboard');
+      setAuthNotice('Your session expired or is invalid. Please sign in again.');
       setScreen('login');
       window.location.hash = '#/login';
     });
@@ -585,6 +588,7 @@ export default function App() {
         .then(res => {
           const me: User = res.data.user;
           setUser(me);
+          setAuthNotice('');
           const hashSlug = window.location.hash.replace(/^#\/?/, '');
           const initialPage = hashSlug ? slugToPage(hashSlug, me.role) : 'Dashboard';
           setPage(initialPage);
@@ -593,7 +597,7 @@ export default function App() {
         })
         .catch(() => {
           clearToken();
-          setScreen('landing');
+          setScreen(window.location.hash === '#/login' ? 'login' : 'landing');
         });
     } else if (window.location.hash === '#/login') {
       setScreen('login');
@@ -633,6 +637,7 @@ export default function App() {
     return (
       <Landing
         go={() => {
+          setAuthNotice('');
           setScreen('login');
           window.location.hash = '#/login';
         }}
@@ -643,7 +648,9 @@ export default function App() {
   if (screen === 'login') {
     return (
       <Auth
+        initialNotice={authNotice}
         enter={u => {
+          setAuthNotice('');
           setUser(u);
           setPage('Dashboard');
           window.location.hash = '#/dashboard';

@@ -122,7 +122,7 @@ router.get('/:id', authenticate, async (req, res) => {
 // Create an order and deduct inventory atomically
 router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
   try {
-    const { produceId, requirementId, quantity } = req.body;
+    const { produceId, requirementId, quantity } = req.body ?? {};
 
     if (!isValidUUID(produceId) || !isPositiveFiniteNumber(quantity)) {
       return res.status(400).json({ success: false, message: 'Invalid input. Valid produceId and positive quantity required.' });
@@ -240,7 +240,7 @@ router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
 // Update order status based on strict state machine and role permissions
 router.patch('/:id/status', authenticate, async (req, res) => {
   try {
-    const { status, description, location } = req.body;
+    const { status, description, location } = req.body ?? {};
     const orderId = req.params.id as string;
     if (!isValidUUID(orderId)) {
       return res.status(400).json({ success: false, message: 'Invalid order ID format' });
