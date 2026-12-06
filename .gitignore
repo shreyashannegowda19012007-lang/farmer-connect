@@ -32,6 +32,13 @@ dev.db
 dev.db-journal
 test.db
 test.db-journal
+e2e.db
+e2e.db-journal
+
+# Playwright
+playwright-report
+test-results
+.playwright
 
 # Logs
 npm-debug.log*
