@@ -1,74 +1,47 @@
-# Farmer Connect — Quickstart Guide 🚀
+# Farmer Connect — Quickstart Guide
 
-Get the Farmer Connect development environment up and running in under 5 minutes.
+Get the Farmer Connect PostgreSQL + PostGIS + Redis stack running in under 5 minutes.
 
-## Prerequisites
-- Node.js (v18 or higher)
-- npm
-
-## 1. Setup Environment
-Copy the example `.env` files into active `.env` files.
-
-From the root directory (`farmer-connect-main/`):
+## 1. Start PostgreSQL (PostGIS) & Redis
 ```bash
-# Setup root frontend .env
-cp .env.example .env
-
-# Setup backend .env
-cd server
-cp .env.example .env
-cd ..
+docker compose up -d postgres redis
 ```
 
-## 2. Install & Database Bootstrapping
-Install packages, apply Prisma migrations, and inject the demo accounts.
-
+## 2. Configure Environment
 ```bash
-# Install frontend
-npm install
+cp .env.example .env
+cp server/.env.example server/.env
+```
 
-# Install backend & generate ORM client
+## 3. Install, Migrate & Seed
+```bash
+npm install
 cd server
 npm install
 npx prisma generate
-
-# Create & migrate SQLite Database
 npx prisma migrate deploy
-
-# Inject Demo Accounts
 npm run seed
 cd ..
 ```
 
-## 3. Start the Servers
-You need two terminals running simultaneously.
-
-**Terminal 1 (Backend API):**
+## 4. Start Development Servers
+Terminal 1 (Backend API + BullMQ Workers):
 ```bash
 cd server
 npm run dev
-# Server runs on http://localhost:3001
 ```
 
-**Terminal 2 (Frontend UI):**
+Terminal 2 (Frontend UI):
 ```bash
-# From the root directory
 npm run dev
-# Frontend runs on http://localhost:5173
 ```
 
-## 4. Explore the Demo
-Open [http://localhost:5173](http://localhost:5173) in your browser.
-Log in using one of the seeded demo accounts (or use the quick-fill buttons on the Sign In screen):
+Open `http://localhost:5173` (or `http://localhost:3001/api/docs` for Swagger UI).
 
-| Persona | Email | Password |
+## 5. Demo Credentials (`password123`)
+| Role | Email | Phone |
 | :--- | :--- | :--- |
-| **Farmer** | `farmer@demo.com` | `password123` |
-| **FPO** | `fpo@demo.com` | `password123` |
-| **Buyer** | `buyer@demo.com` | `password123` |
-| **Admin** | `admin@demo.com` | `password123` |
-
-## Common Troubleshooting
-- **Database Error on Login?** Ensure you ran `npx prisma migrate deploy` and `npm run seed` inside `/server`.
-- **CORS Error?** Ensure you are accessing the frontend via `http://localhost:5173`. The backend `.env` restricts access via the `CORS_ORIGINS` variable.
-- **"Database is Locked" Error?** SQLite does not support massive horizontal concurrency. Retry the request after a moment.
+| **Farmer** | `farmer@demo.com` | `+919876543210` |
+| **FPO** | `fpo@demo.com` | `+919876543211` |
+| **Buyer** | `buyer@demo.com` | `+919876543212` |
+| **Admin** | `admin@demo.com` | `+919876543213` |

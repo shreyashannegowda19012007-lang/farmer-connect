@@ -10,6 +10,31 @@ jobs:
   verify:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: farmer_connect_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,16 +55,24 @@ jobs:
         working-directory: server
         run: npm ci
 
-      - name: Generate Prisma client and verify migrations + seed
+      - name: Initialize E2E database with PostGIS
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d farmer_connect_test -c 'CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+          psql -h 127.0.0.1 -U postgres -d farmer_connect_test -c 'CREATE DATABASE farmer_connect_e2e;'
+          psql -h 127.0.0.1 -U postgres -d farmer_connect_e2e -c 'CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'
+
+      - name: Generate Prisma client, deploy migrations, and seed
         working-directory: server
         env:
-          DATABASE_URL: file:./ci-migrate.db
-          NODE_ENV: development
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_test?schema=public
+          DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_test?schema=public
+          NODE_ENV: test
         run: |
           npx prisma generate
           npx prisma migrate deploy
           npm run seed
-          rm -f prisma/ci-migrate.db prisma/ci-migrate.db-journal
 
       - name: Typecheck frontend and backend
         run: |
@@ -51,12 +84,22 @@ jobs:
           npm run build
           cd server && npm run build
 
-      - name: Run backend Vitest suite
+      - name: Validate OpenAPI 3.1 specification
+        run: npm run openapi:validate
+
+      - name: Run backend Vitest suite against PostgreSQL + PostGIS + Redis
         working-directory: server
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_test?schema=public
+          DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_test?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
         run: npm test
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright E2E suite
+      - name: Run Playwright E2E suite against PostgreSQL + PostGIS + Redis
+        env:
+          E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_e2e?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
         run: npm run test:e2e

@@ -1,19 +1,24 @@
-import fs from 'fs';
+import { execSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default async function globalTeardown() {
-  const prismaDir = path.resolve(__dirname, '../server/prisma');
-  for (const file of ['e2e.db', 'e2e.db-journal']) {
-    const target = path.join(prismaDir, file);
-    if (fs.existsSync(target)) {
-      try {
-        fs.unlinkSync(target);
-      } catch {
-        // Ignore if file lock is releasing asynchronously on Windows
-      }
-    }
+  const serverDir = path.resolve(__dirname, '../server');
+  const e2eDbUrl =
+    process.env.E2E_DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_e2e?schema=public';
+  try {
+    execSync('npx prisma migrate reset --force --skip-seed --skip-generate', {
+      cwd: serverDir,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        DATABASE_URL: e2eDbUrl,
+        DIRECT_URL: e2eDbUrl,
+      },
+    });
+  } catch {
+    // Non-fatal teardown cleanup
   }
 }

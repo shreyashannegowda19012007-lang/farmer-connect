@@ -1,0 +1,7 @@
+aws_region          = "ap-south-1"
+environment         = "staging"
+acm_certificate_arn = "arn:aws:acm:ap-south-1:123456789012:certificate/replace-with-cert-id"
+cors_origins        = "https://staging.farmerconnect.example.com"
+alert_email         = "ops@farmerconnect.example.com"
+multi_az            = false
+monthly_budget_usd  = "150"

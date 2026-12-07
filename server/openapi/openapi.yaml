@@ -1,0 +1,769 @@
+openapi: 3.1.0
+info:
+  title: Farmer Connect API
+  version: 1.1.0
+  description: |
+    Farmer Connect supply-chain coordination API (Phase 1 Platform Hardening & PostgreSQL + PostGIS foundation).
+    Payments, Escrow Ledger, Matching, and AI insights remain simulated prototype modules in Phase 1.
+servers:
+  - url: http://localhost:3001
+    description: Local Development Server
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Role:
+      type: string
+      enum: [FARMER, FPO, BUYER, TRAVELLER, ADMIN]
+    ProduceStatus:
+      type: string
+      enum: [AVAILABLE, SOLD, EXPIRED, DRAFT]
+    RequirementStatus:
+      type: string
+      enum: [OPEN, FULFILLED, CANCELLED]
+    OrderStatus:
+      type: string
+      enum: [PENDING, CONFIRMED, PROCESSING, PICKUP, IN_TRANSIT, DELIVERED, CANCELLED]
+    PaymentStatus:
+      type: string
+      enum: [PENDING, AUTHORIZED, CAPTURED, FAILED, REFUNDED, CANCELLED]
+    EscrowEntryType:
+      type: string
+      enum: [ESCROW_LOCKED, ESCROW_RELEASED, ESCROW_CANCELLED]
+    VerificationStatus:
+      type: string
+      enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED]
+    AuditAction:
+      type: string
+      enum:
+        - USER_REGISTERED
+        - USER_LOGIN_SUCCESS
+        - USER_LOGIN_FAILED
+        - OTP_REQUESTED
+        - OTP_VERIFIED
+        - TOKEN_REFRESHED
+        - TOKEN_REVOKED
+        - PRODUCE_CREATED
+        - PRODUCE_UPDATED
+        - PRODUCE_DELETED
+        - REQUIREMENT_CREATED
+        - ORDER_CREATED
+        - ORDER_STATUS_CHANGED
+        - PAYMENT_CREATED
+        - PAYMENT_SIMULATED
+        - ESCROW_LOCKED
+        - ESCROW_RELEASED
+        - ESCROW_CANCELLED
+    ErrorResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
+    User:
+      type: object
+      required: [id, name, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: [string, 'null']
+          format: email
+        phone:
+          type: [string, 'null']
+        phoneVerified:
+          type: boolean
+        name:
+          type: string
+        location:
+          type: [string, 'null']
+        latitude:
+          type: [number, 'null']
+        longitude:
+          type: [number, 'null']
+        role:
+          $ref: '#/components/schemas/Role'
+        verificationStatus:
+          $ref: '#/components/schemas/VerificationStatus'
+    Produce:
+      type: object
+      required: [id, supplierId, crop, quantity, harvestDate, location, qualityGrade, expectedPrice, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        supplierId:
+          type: string
+          format: uuid
+        farmId:
+          type: [string, 'null']
+        crop:
+          type: string
+        quantity:
+          type: number
+        harvestDate:
+          type: string
+          format: date-time
+        location:
+          type: string
+        latitude:
+          type: [number, 'null']
+        longitude:
+          type: [number, 'null']
+        qualityGrade:
+          type: string
+        expectedPrice:
+          type: number
+        status:
+          $ref: '#/components/schemas/ProduceStatus'
+    Requirement:
+      type: object
+      required: [id, buyerId, crop, quantity, qualityGrade, deliveryLocation, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        buyerId:
+          type: string
+          format: uuid
+        crop:
+          type: string
+        quantity:
+          type: number
+        qualityGrade:
+          type: string
+        deliveryLocation:
+          type: string
+        status:
+          $ref: '#/components/schemas/RequirementStatus'
+    Order:
+      type: object
+      required: [id, produceId, buyerId, supplierId, agreedQuantity, agreedPrice, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        produceId:
+          type: string
+          format: uuid
+        requirementId:
+          type: [string, 'null']
+        buyerId:
+          type: string
+          format: uuid
+        supplierId:
+          type: string
+          format: uuid
+        agreedQuantity:
+          type: number
+        agreedPrice:
+          type: number
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+    Payment:
+      type: object
+      required: [id, orderId, buyerId, amount, currency, status, idempotencyKey]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        buyerId:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+          description: Amount in paise (1/100 INR)
+        currency:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        idempotencyKey:
+          type: string
+    EscrowEntry:
+      type: object
+      required: [id, orderId, paymentId, entryType, amount, direction, idempotencyKey]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        entryType:
+          $ref: '#/components/schemas/EscrowEntryType'
+        amount:
+          type: integer
+        direction:
+          type: string
+          enum: [CREDIT, DEBIT]
+        idempotencyKey:
+          type: string
+  responses:
+    BadRequest:
+      description: Validation or state transition error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing, invalid, or expired authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Idempotency key mismatch or concurrent conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Rate limit or OTP cooldown exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+paths:
+  /api/health:
+    get:
+      summary: Liveness health check
+      tags: [Health]
+      responses:
+        '200':
+          description: API process is responsive
+  /api/health/ready:
+    get:
+      summary: Deep readiness check (PostgreSQL, PostGIS, Redis)
+      tags: [Health]
+      responses:
+        '200':
+          description: All backing infrastructure dependencies ready
+        '503':
+          description: One or more dependencies unavailable
+  /api/auth/register:
+    post:
+      summary: Register a user via email & password (ADMIN blocked)
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, name, role]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                name: { type: string }
+                role: { type: string, enum: [FARMER, FPO, BUYER, TRAVELLER] }
+                location: { type: string }
+                phone: { type: string }
+                latitude: { type: number }
+                longitude: { type: number }
+      responses:
+        '201': { description: Registered successfully }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/auth/login:
+    post:
+      summary: Authenticate via email & password
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Login successful }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/auth/otp/request:
+    post:
+      summary: Request a 6-digit phone OTP
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string, example: '+919876543210' }
+                purpose: { type: string, enum: [LOGIN, VERIFY_PHONE] }
+      responses:
+        '200': { description: OTP dispatched }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/auth/otp/verify:
+    post:
+      summary: Verify a 6-digit phone OTP and issue rotating access + refresh tokens
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code]
+              properties:
+                phone: { type: string }
+                code: { type: string, pattern: '^\d{6}$' }
+                name: { type: string }
+                role: { type: string, enum: [FARMER, FPO, BUYER, TRAVELLER] }
+      responses:
+        '200': { description: OTP verified }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/auth/refresh:
+    post:
+      summary: Rotate refresh token and issue new access JWT (with family reuse detection)
+      tags: [Auth]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200': { description: Token rotated }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/logout:
+    post:
+      summary: Revoke current refresh token session
+      tags: [Auth]
+      responses:
+        '200': { description: Logged out }
+  /api/auth/logout-all:
+    post:
+      summary: Revoke all refresh tokens for authenticated user
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: All sessions revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/me:
+    get:
+      summary: Get authenticated user session profile
+      tags: [Auth]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Authenticated user profile }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/users/me:
+    get:
+      summary: Get user profile
+      tags: [Users]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: User profile }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      summary: Update user profile and geo coordinates
+      tags: [Users]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Profile updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/produce:
+    get:
+      summary: List and filter available produce listings
+      tags: [Produce]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: crop, schema: { type: string } }
+        - { in: query, name: location, schema: { type: string } }
+        - { in: query, name: grade, schema: { type: string } }
+        - { in: query, name: minQuantity, schema: { type: number } }
+        - { in: query, name: maxPrice, schema: { type: number } }
+        - { in: query, name: harvestDate, schema: { type: string, format: date } }
+      responses:
+        '200': { description: Filtered available produce list }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      summary: Create a produce listing (FARMER or FPO)
+      tags: [Produce]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [crop, quantity, harvestDate, location, qualityGrade, expectedPrice]
+              properties:
+                crop: { type: string }
+                quantity: { type: number }
+                harvestDate: { type: string }
+                location: { type: string }
+                qualityGrade: { type: string }
+                expectedPrice: { type: number }
+                latitude: { type: number }
+                longitude: { type: number }
+      responses:
+        '201': { description: Created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/produce/mine:
+    get:
+      summary: List authenticated supplier's produce listings
+      tags: [Produce]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Supplier produce listings }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/produce/nearby:
+    get:
+      summary: Find available produce within a PostGIS radius
+      tags: [Produce, Geo]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: lat, required: true, schema: { type: number } }
+        - { in: query, name: lng, required: true, schema: { type: number } }
+        - { in: query, name: radiusKm, schema: { type: number, default: 50 } }
+        - { in: query, name: crop, schema: { type: string } }
+        - { in: query, name: grade, schema: { type: string } }
+      responses:
+        '200': { description: Distance-sorted nearby produce }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/produce/{id}:
+    get:
+      summary: Get produce listing by ID
+      tags: [Produce]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Produce item }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Update produce listing
+      tags: [Produce]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Delete produce listing without active/existing orders
+      tags: [Produce]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/geo/corridor:
+    get:
+      summary: Find available produce along a straight-line PostGIS route corridor
+      tags: [Geo]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: startLat, required: true, schema: { type: number } }
+        - { in: query, name: startLng, required: true, schema: { type: number } }
+        - { in: query, name: endLat, required: true, schema: { type: number } }
+        - { in: query, name: endLng, required: true, schema: { type: number } }
+        - { in: query, name: bufferKm, schema: { type: number, default: 25 } }
+      responses:
+        '200': { description: Corridor produce list }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/requirements:
+    get:
+      summary: List open buyer requirements (isolated per buyer)
+      tags: [Requirements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Open requirements list }
+    post:
+      summary: Create a crop requirement (BUYER only)
+      tags: [Requirements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/requirements/mine:
+    get:
+      summary: List authenticated buyer's requirements
+      tags: [Requirements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Buyer requirements }
+  /api/requirements/{id}:
+    get:
+      summary: Get requirement by ID
+      tags: [Requirements]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Requirement details }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Update requirement
+      tags: [Requirements]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Delete requirement
+      tags: [Requirements]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted }
+  /api/matches:
+    get:
+      summary: Deterministic prototype matching between requirements and produce
+      tags: [Matches]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Prototype matches payload }
+  /api/orders:
+    get:
+      summary: List orders visible to current role
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Orders list }
+    post:
+      summary: Create order transactionally (BUYER only)
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Order created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/orders/mine:
+    get:
+      summary: List orders for authenticated buyer or supplier
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Orders list }
+  /api/orders/{id}:
+    get:
+      summary: Get order details
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Order details }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/orders/{id}/status:
+    patch:
+      summary: Transition order status with role guardrails and cancellation settlement
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Status updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/orders/{id}/events:
+    get:
+      summary: Get chronological traceability timeline events for an order
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Order events }
+  /api/orders/{id}/payment:
+    get:
+      summary: Get latest payment for an order
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payment or null }
+  /api/orders/{id}/escrow:
+    get:
+      summary: Get escrow ledger entries for an order
+      tags: [Orders]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Escrow entries }
+  /api/payments:
+    get:
+      summary: List payments visible to role
+      tags: [Payments]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Payments list }
+    post:
+      summary: Initialize idempotent simulated payment intent in paise (BUYER only)
+      description: Requires unique `idempotencyKey` in body (<= 100 chars). Database partial unique index permits at most one active payment per order.
+      tags: [Payments]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, idempotencyKey]
+              properties:
+                orderId: { type: string, format: uuid }
+                idempotencyKey: { type: string, maxLength: 100 }
+      responses:
+        '201': { description: Payment initialized or returned idempotently }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/payments/{id}:
+    get:
+      summary: Get payment details by ID
+      tags: [Payments]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payment details }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/payments/{id}/simulate:
+    post:
+      summary: Simulate payment provider outcome (disabled in production)
+      tags: [Payments]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Simulated outcome applied }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/escrow:
+    get:
+      summary: List simulated escrow ledger entries
+      tags: [Escrow]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Ledger entries }
+  /api/escrow/{id}:
+    get:
+      summary: Get simulated escrow entry by ID
+      tags: [Escrow]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Escrow entry }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/escrow/lock:
+    post:
+      summary: Lock captured payment in simulated escrow (idempotent, BUYER only)
+      tags: [Escrow]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentId, idempotencyKey]
+              properties:
+                paymentId: { type: string, format: uuid }
+                idempotencyKey: { type: string, maxLength: 100 }
+      responses:
+        '201': { description: Escrow locked }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/escrow/release:
+    post:
+      summary: Release locked escrow after DELIVERED (idempotent, ADMIN only)
+      tags: [Escrow]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentId, idempotencyKey]
+              properties:
+                paymentId: { type: string, format: uuid }
+                idempotencyKey: { type: string, maxLength: 100 }
+      responses:
+        '201': { description: Escrow released }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/admin/audit-logs:
+    get:
+      summary: Query immutable audit log records (ADMIN only)
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: action, schema: { $ref: '#/components/schemas/AuditAction' } }
+        - { in: query, name: actorId, schema: { type: string, format: uuid } }
+        - { in: query, name: entityType, schema: { type: string } }
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, default: 25 } }
+      responses:
+        '200': { description: Paginated audit log records }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/reconciliation/run:
+    post:
+      summary: Trigger BullMQ double-entry escrow ledger reconciliation check (ADMIN only)
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Reconciliation job completed }
+        '403': { $ref: '#/components/responses/Forbidden' }

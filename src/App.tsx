@@ -5,7 +5,7 @@ import {
   LineChart, LogOut, Menu, ScanLine, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck
 } from 'lucide-react';
-import { apiFetch, clearToken, getToken, setUnauthorizedHandler } from './lib/api';
+import { apiFetch, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
 import { User, Role, Produce, Requirement, Order, EscrowEntry, MatchItem } from './types';
 
 import { Landing } from './components/Landing';
@@ -64,6 +64,10 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { label: 'Demand & Forecast', path: '/forecast' },
     { label: 'Price Intelligence', path: '/price' },
     { label: 'Quality Check', path: '/quality' },
+  ],
+  TRAVELLER: [
+    { label: 'Dashboard', path: '/dashboard' },
+    { label: 'Orders & Tracking', path: '/orders' },
   ],
 };
 
@@ -469,7 +473,7 @@ function DashboardShell({
             <div>
               <h1>{title}</h1>
               <span className="muted">
-                {user.name} ({user.email}) · <span className="badge green" style={{ fontSize: 10 }}>{user.role}</span>
+                {user.name} ({user.email || user.phone || 'Verified'}) · <span className="badge green" style={{ fontSize: 10 }}>{user.role}</span>
               </span>
             </div>
           </div>
@@ -650,7 +654,7 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState('');
 
   const handleLogout = useCallback(() => {
-    clearToken();
+    void logoutSession();
     React.startTransition(() => {
       setAuthNotice('');
       setUser(null);
@@ -661,6 +665,7 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       clearToken();
+      clearRefreshToken();
       React.startTransition(() => {
         setUser(null);
         setAuthNotice('Your session expired or is invalid. Please sign in again.');
@@ -685,6 +690,7 @@ export default function App() {
       .catch(() => {
         // Unauthorized handler redirects to /login with authNotice; ensure clean state
         clearToken();
+        clearRefreshToken();
         setUser(null);
       })
       .finally(() => {

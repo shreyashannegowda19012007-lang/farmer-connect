@@ -19,7 +19,7 @@ The API uses a consistent JSON response format for all endpoints:
 ## Authentication Endpoints
 
 ### 1. Register User
-Registers a new user on the platform (`FARMER`, `FPO`, or `BUYER`) and returns a JWT session token.
+Registers a new user on the platform (`FARMER`, `FPO`, `BUYER`, or `TRAVELLER` — `ADMIN` is blocked) and issues a `15m` access JWT plus rotating `30d` refresh token cookie & body.
 
 - **URL:** `/auth/register`
 - **Method:** `POST`
@@ -116,6 +116,20 @@ Retrieves the profile of the currently authenticated user.
     }
   }
   ```
+
+### 4. Phone OTP & Refresh Token Endpoints
+- `POST /api/auth/otp/request`: Validates phone (`+91XXXXXXXXXX` / E.164), enforces 60s cooldown & 5/hr Redis rate limit, stores HMAC-SHA256 OTP (`5m` TTL).
+- `POST /api/auth/otp/verify`: Timing-safe verification (`maxAttempts = 5`), marks `phoneVerified = true`, creates non-`ADMIN` account if new, sets rotating `refreshToken`.
+- `POST /api/auth/refresh`: Rotates refresh token from `HttpOnly` cookie or `{ refreshToken }` body; revokes full token `familyId` (`401`) on reuse detection.
+- `POST /api/auth/logout` & `POST /api/auth/logout-all`: Revokes active refresh token(s) and clears cookie.
+
+### 5. Spatial Geo & Admin Observability Endpoints
+- `GET /api/produce/nearby?lat=...&lng=...&radiusKm=50&crop=...&grade=...`: Distance-sorted PostGIS `ST_DWithin` radius search.
+- `GET /api/geo/corridor?startLat=...&startLng=...&endLat=...&endLng=...&bufferKm=25`: Straight-line PostGIS corridor search.
+- `GET /api/admin/audit-logs` (`ADMIN`): Paginated immutable `AuditLog` query.
+- `POST /api/admin/reconciliation/run` (`ADMIN`): Triggers BullMQ + Redis double-entry escrow reconciliation check.
+- `GET /api/health` & `GET /api/health/ready`: Liveness and deep PostgreSQL + PostGIS + Redis readiness probes.
+- `GET /api/openapi.json` & `GET /api/docs`: OpenAPI 3.1.0 specification and Swagger UI (dev/staging).
 
 ---
 

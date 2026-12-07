@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import app from './src/index';
-import { prisma } from './src/prismaClient';
-import { PaymentService } from './src/services/paymentService';
+import { prisma } from './src/infra/prisma';
+import { PaymentService } from './src/modules/payments/payments.service';
 import jwt from 'jsonwebtoken';
 
 describe('Comprehensive Workflows, Security & Edge Cases', () => {

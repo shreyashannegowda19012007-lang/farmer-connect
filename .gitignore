@@ -50,3 +50,11 @@ pnpm-debug.log*
 .eslintcache
 .vite
 *.tsbuildinfo
+
+# Terraform
+.terraform
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example

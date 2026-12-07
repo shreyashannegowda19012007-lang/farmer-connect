@@ -3,20 +3,102 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  FARMER
+  FPO
+  BUYER
+  TRAVELLER
+  ADMIN
+}
+
+enum ProduceStatus {
+  AVAILABLE
+  SOLD
+  EXPIRED
+  DRAFT
+}
+
+enum RequirementStatus {
+  OPEN
+  FULFILLED
+  CANCELLED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  PICKUP
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+enum EscrowEntryType {
+  ESCROW_LOCKED
+  ESCROW_RELEASED
+  ESCROW_CANCELLED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum AuditAction {
+  USER_REGISTERED
+  USER_LOGIN_SUCCESS
+  USER_LOGIN_FAILED
+  OTP_REQUESTED
+  OTP_VERIFIED
+  TOKEN_REFRESHED
+  TOKEN_REVOKED
+  PRODUCE_CREATED
+  PRODUCE_UPDATED
+  PRODUCE_DELETED
+  REQUIREMENT_CREATED
+  ORDER_CREATED
+  ORDER_STATUS_CHANGED
+  PAYMENT_CREATED
+  PAYMENT_SIMULATED
+  ESCROW_LOCKED
+  ESCROW_RELEASED
+  ESCROW_CANCELLED
 }
 
 model User {
-  id               String         @id @default(uuid())
-  email            String         @unique
-  passwordHash     String
-  name             String
-  location         String?
-  role             String         @default("FARMER") // Emulating enum: FARMER, FPO, BUYER, ADMIN
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  id                 String                                @id @default(uuid())
+  email              String?                               @unique
+  passwordHash       String?
+  phone              String?                               @unique
+  phoneVerified      Boolean                               @default(false)
+  name               String
+  location           String?
+  latitude           Float?
+  longitude          Float?
+  locationGeo        Unsupported("geography(Point, 4326)")?
+  role               Role                                  @default(FARMER)
+  verificationStatus VerificationStatus                    @default(UNVERIFIED)
+  createdAt          DateTime                              @default(now())
+  updatedAt          DateTime                              @updatedAt
 
+  farms            Farm[]
   produce          Produce[]
   requirements     Requirement[]
   ordersAsBuyer    Order[]        @relation("OrderBuyer")
@@ -24,42 +106,68 @@ model User {
   payments         Payment[]
   escrowAsBuyer    EscrowLedger[] @relation("EscrowBuyer")
   escrowAsSupplier EscrowLedger[] @relation("EscrowSupplier")
+  refreshTokens    RefreshToken[]
+  auditLogs        AuditLog[]
+}
+
+model Farm {
+  id                 String                                @id @default(uuid())
+  ownerId            String
+  name               String
+  address            String
+  latitude           Float
+  longitude          Float
+  locationGeo        Unsupported("geography(Point, 4326)")?
+  verificationStatus VerificationStatus                    @default(UNVERIFIED)
+  createdAt          DateTime                              @default(now())
+  updatedAt          DateTime                              @updatedAt
+
+  owner   User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  produce Produce[]
+
+  @@index([ownerId])
 }
 
 model Produce {
-  id            String   @id @default(uuid())
+  id            String                                @id @default(uuid())
   supplierId    String
+  farmId        String?
   crop          String
   quantity      Float
   harvestDate   DateTime
   location      String
+  latitude      Float?
+  longitude     Float?
+  locationGeo   Unsupported("geography(Point, 4326)")?
   qualityGrade  String
   expectedPrice Float
-  status        String   @default("AVAILABLE") // Emulating enum: AVAILABLE, COMMITTED, SOLD
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  status        ProduceStatus                         @default(AVAILABLE)
+  createdAt     DateTime                              @default(now())
+  updatedAt     DateTime                              @updatedAt
 
-  supplier      User     @relation(fields: [supplierId], references: [id])
-  orders        Order[]
+  supplier User    @relation(fields: [supplierId], references: [id])
+  farm     Farm?   @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  orders   Order[]
 
   @@index([supplierId])
+  @@index([farmId])
   @@index([status, quantity])
   @@index([crop])
 }
 
 model Requirement {
-  id               String   @id @default(uuid())
+  id               String            @id @default(uuid())
   buyerId          String
   crop             String
   quantity         Float
   qualityGrade     String
   deliveryLocation String
-  status           String   @default("OPEN") // Emulating enum: OPEN, FULFILLED, CANCELLED
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  status           RequirementStatus @default(OPEN)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
-  buyer            User     @relation(fields: [buyerId], references: [id])
-  orders           Order[]
+  buyer  User    @relation(fields: [buyerId], references: [id])
+  orders Order[]
 
   @@index([buyerId])
   @@index([status, quantity])
@@ -67,24 +175,24 @@ model Requirement {
 }
 
 model Order {
-  id             String         @id @default(uuid())
+  id             String      @id @default(uuid())
   produceId      String
   requirementId  String?
   buyerId        String
   supplierId     String
   agreedQuantity Float
   agreedPrice    Float
-  status         String         @default("PENDING") // Emulating enum: PENDING, CONFIRMED, PROCESSING, PICKUP, IN_TRANSIT, DELIVERED, CANCELLED
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  status         OrderStatus @default(PENDING)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 
-  produce        Produce        @relation(fields: [produceId], references: [id])
-  requirement    Requirement?   @relation(fields: [requirementId], references: [id])
-  buyer          User           @relation("OrderBuyer", fields: [buyerId], references: [id])
-  supplier       User           @relation("OrderSupplier", fields: [supplierId], references: [id])
-  events         OrderEvent[]
-  payments       Payment[]
-  escrowEntries  EscrowLedger[]
+  produce       Produce        @relation(fields: [produceId], references: [id])
+  requirement   Requirement?   @relation(fields: [requirementId], references: [id])
+  buyer         User           @relation("OrderBuyer", fields: [buyerId], references: [id])
+  supplier      User           @relation("OrderSupplier", fields: [supplierId], references: [id])
+  events        OrderEvent[]
+  payments      Payment[]
+  escrowEntries EscrowLedger[]
 
   @@index([buyerId])
   @@index([supplierId])
@@ -94,36 +202,36 @@ model Order {
 }
 
 model OrderEvent {
-  id          String   @id @default(uuid())
+  id          String      @id @default(uuid())
   orderId     String
-  status      String
+  status      OrderStatus
   description String
   location    String?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime    @default(now())
 
-  order       Order    @relation(fields: [orderId], references: [id])
+  order Order @relation(fields: [orderId], references: [id])
 
   @@index([orderId])
 }
 
 model Payment {
-  id             String         @id @default(uuid())
+  id             String        @id @default(uuid())
   orderId        String
   buyerId        String
-  amount         Int            // Stored in paise (1/100 of INR)
-  currency       String         @default("INR")
-  status         String         @default("PENDING") // PENDING, AUTHORIZED, CAPTURED, FAILED, CANCELLED, REFUNDED
-  provider       String         @default("MOCK_PROVIDER")
+  amount         Int           // Stored in paise (1/100 of INR)
+  currency       String        @default("INR")
+  status         PaymentStatus @default(PENDING)
+  provider       String        @default("MOCK_PROVIDER")
   providerTxId   String?
-  idempotencyKey String         @unique
+  idempotencyKey String        @unique
   failureReason  String?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
   completedAt    DateTime?
 
-  order          Order          @relation(fields: [orderId], references: [id])
-  buyer          User           @relation(fields: [buyerId], references: [id])
-  escrowEntries  EscrowLedger[]
+  order         Order          @relation(fields: [orderId], references: [id])
+  buyer         User           @relation(fields: [buyerId], references: [id])
+  escrowEntries EscrowLedger[]
 
   @@index([orderId])
   @@index([buyerId])
@@ -131,26 +239,79 @@ model Payment {
 }
 
 model EscrowLedger {
-  id             String   @id @default(uuid())
+  id             String          @id @default(uuid())
   orderId        String
   paymentId      String
   buyerId        String
   supplierId     String
-  entryType      String   // ESCROW_LOCKED, ESCROW_RELEASED, ESCROW_CANCELLED, SIMULATED_REFUND
-  amount         Int      // Stored in paise
-  currency       String   @default("INR")
-  direction      String   // CREDIT, DEBIT
-  idempotencyKey String   @unique
+  entryType      EscrowEntryType
+  amount         Int             // Stored in paise
+  currency       String          @default("INR")
+  direction      String          // CREDIT, DEBIT
+  idempotencyKey String          @unique
   description    String?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime        @default(now())
 
-  order          Order    @relation(fields: [orderId], references: [id])
-  payment        Payment  @relation(fields: [paymentId], references: [id])
-  buyer          User     @relation("EscrowBuyer", fields: [buyerId], references: [id])
-  supplier       User     @relation("EscrowSupplier", fields: [supplierId], references: [id])
+  order    Order   @relation(fields: [orderId], references: [id])
+  payment  Payment @relation(fields: [paymentId], references: [id])
+  buyer    User    @relation("EscrowBuyer", fields: [buyerId], references: [id])
+  supplier User    @relation("EscrowSupplier", fields: [supplierId], references: [id])
 
   @@unique([paymentId, entryType])
   @@index([orderId])
   @@index([buyerId])
   @@index([supplierId])
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid())
+  userId            String
+  tokenHash         String    @unique
+  familyId          String
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?
+  userAgent         String?
+  ipAddress         String?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model OtpCode {
+  id          String    @id @default(uuid())
+  phone       String
+  codeHash    String
+  purpose     String    // LOGIN | VERIFY_PHONE
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model AuditLog {
+  id         String      @id @default(uuid())
+  actorId    String?
+  actorRole  Role?
+  action     AuditAction
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  requestId  String?
+  createdAt  DateTime    @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
 }

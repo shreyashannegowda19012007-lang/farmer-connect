@@ -1,172 +1,78 @@
 # Farmer Connect
 
-Farmer Connect is a full-stack agricultural supply chain platform connecting local farmers and aggregators (FPOs) directly with commercial buyers. By removing intermediaries, it enhances market transparency, ensures fair pricing, and coordinates order fulfillment with simulated escrow accounting.
+Farmer Connect is a modular full-stack agricultural supply chain platform connecting local farmers and aggregators (FPOs) directly with commercial buyers, backed by **PostgreSQL 16 + PostGIS 3.4**, **Redis 7 + BullMQ**, **Phone OTP + Refresh Token Rotation**, **Immutable Audit Logging**, and **OpenAPI 3.1**.
 
-**Disclaimer**: This project is currently in a *Simulation / Prototype* phase. It relies on a local SQLite database and uses mocked payment gateways and simulated escrow ledgers. It is **not** approved for handling real fiat funds.
-
----
-
-## 🚀 Features
-
-- **Role-Based Access**: Specialized dashboards for Farmers, FPOs, Buyers, and Admins.
-- **Produce Management**: Farmers and FPOs can list, filter, edit, and manage harvest inventory (Buyers filter marketplace produce by crop, location, grade, quantity, price, and harvest date).
-- **Demand Requirements**: Buyers can post specific crop procurement requirements with automatic fulfillment tracking on matched orders.
-- **Deterministic Demand Matching**: Case-insensitive crop and normalized grade matching pairs available produce with open buyer requirements.
-- **Logistics & Traceability**: Strict role-enforced state machine tracking orders from `PENDING` to `DELIVERED`, with full `OrderEvent` audit timelines.
-- **Simulated Financial Ledgers**: Idempotent mock payment gateways and append-only double-entry simulated escrow ledgers tracking lock, release, and cancellation refunds.
-- **AI Mockups**: UI integrations demonstrating where Price Intelligence, Demand Forecasting, Computer Vision Quality Checks, and Assistant chat slot into a future architecture.
+**Disclaimer**: Financial settlement (Payment Gateway & Escrow Ledger), deterministic crop matching, and AI intelligence modules remain in a **Simulation / Prototype** phase and are **not** approved for handling real fiat funds.
 
 ---
 
-## 🛠️ Technology Stack
+## Architecture & Key Features
 
-- **Frontend**: React, TypeScript, Vite, Recharts, Lucide React
-- **Backend**: Node.js, Express 5, TypeScript, Helmet, Express Rate Limit
-- **Database**: SQLite (Local Dev) / Prisma ORM
-- **Security**: JWT Authentication, bcrypt password hashing, strict CORS allowlists, request validation
-
----
-
-## 📂 Project Structure
-
-```bash
-farmer-connect-main/
-├── README.md
-├── QUICKSTART.md              # 5-minute setup guide
-├── PROJECT_HANDOVER.md        # Architectural handover notes
-├── package.json               # Root frontend package
-├── src/                       # React frontend source code
-│   ├── App.tsx                # Application shell, react-router-dom route guards, and state orchestration
-│   ├── components/            # Auth, Landing, Modals, Payment/Escrow widgets, Charts
-│   ├── components/views/      # Role-specific dashboard and feature views
-│   ├── lib/api.ts             # Centralized API fetch wrapper with 401 session handling
-│   └── types/index.ts         # Shared TypeScript domain interfaces
-├── docs/                      # Architecture, API, audit, and deployment documentation
-└── server/                    # Node.js Express backend
-    ├── package.json           # Backend package scripts
-    ├── prisma/
-    │   ├── migrations/        # Prisma SQL migrations
-    │   ├── schema.prisma      # DB schema models and indexes
-    │   └── seed.ts            # Bootstraps demo data
-    └── src/
-        ├── config/env.ts      # Environment parsing & validation
-        ├── index.ts           # Express entry point & security middleware
-        ├── middleware/        # JWT & RBAC guards
-        ├── routes/            # REST API controllers
-        ├── services/          # Payment & escrow ledger business logic
-        └── utils/             # Input validation & normalization helpers
-```
+- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `geo`, `audit`, `health`).
+- **PostgreSQL 16 + PostGIS 3.4**: Native database enums, `CHECK` constraints, partial unique active-payment index, and `GIST` spatial indexes powering radius (`GET /api/produce/nearby`) and corridor (`GET /api/geo/corridor`) queries.
+- **Hardened Auth**: Email + password (`bcrypt`, `HS256` `15m` access JWT) plus **Phone OTP** (`mock` sandbox / `MSG91` HTTP provider) and **30d rotating opaque refresh tokens** with family reuse detection.
+- **Redis 7 + BullMQ**: Distributed auth rate-limiting, concurrency locks, health checks (`/api/health/ready`), notification stubs, and on-demand double-entry ledger reconciliation (`POST /api/admin/reconciliation/run`).
+- **Observability & OpenAPI 3.1**: Structured `pino` JSON logging with token/OTP redaction, `X-Request-Id` tracing, `@sentry/node` PII-scrubbing integration, and Swagger UI at `/api/docs` (`/api/openapi.json`).
+- **React + TypeScript SPA (`src/`)**: `react-router-dom` role-guarded routing, silent access-token refresh, Phone OTP login option, 6-parameter produce filtering, payment failure recovery, and mandatory prototype/simulation disclosures.
 
 ---
 
-## ⚙️ Installation and Setup
+## Local Infrastructure & Setup
 
 ### 1. Prerequisites
-- Node.js (v18+)
-- npm
+- Node.js 20+ and npm
+- Docker & Docker Compose (or local PostgreSQL 16 + PostGIS 3.4 & Redis 7)
 
-### 2. Environment Variables
-Create a `.env` file in the root folder (see `.env.example`):
-```env
-VITE_API_BASE_URL=http://localhost:3001/api
-```
-
-Create a `.env` file in the `server/` folder (see `server/.env.example`):
-```env
-NODE_ENV=development
-PORT=3001
-JWT_SECRET="your-super-secret-jwt-key-at-least-32-chars"
-DATABASE_URL="file:./dev.db"
-CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
-```
-
-### 3. Installation & Database Setup
+### 2. Start PostgreSQL + PostGIS & Redis
 ```bash
-# Install root (frontend) dependencies
-npm install
+docker compose up -d postgres redis
+```
+This initializes `farmer_connect`, `farmer_connect_test`, and `farmer_connect_e2e` with `postgis` and `uuid-ossp`.
 
-# Install server dependencies and generate Prisma client
+### 3. Environment Configuration
+Copy `.env.example` to `.env` in both the root directory and `server/`. See `server/.env.example` for `DATABASE_URL`, `DIRECT_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `OTP_PROVIDER`, `SENTRY_DSN`, and `CORS_ORIGINS`.
+
+### 4. Install, Migrate & Seed
+```bash
+npm install
 cd server
 npm install
 npx prisma generate
-
-# Apply database migrations
 npx prisma migrate deploy
-
-# Seed the database with demo accounts and sample data
 npm run seed
 ```
 
-### 4. Running the Application
-Open two separate terminal windows:
+### 5. Run Dev Servers
+- Backend: `cd server && npm run dev` (`http://localhost:3001`, API docs at `http://localhost:3001/api/docs`)
+- Frontend: `npm run dev` (`http://localhost:5173`)
 
-**Terminal 1: Backend**
-```bash
-cd server
-npm run dev
-```
+### 6. Demo Accounts (`password123`)
+- **Farmer**: `farmer@demo.com` (`+919876543210`)
+- **FPO**: `fpo@demo.com` (`+919876543211`)
+- **Buyer**: `buyer@demo.com` (`+919876543212`)
+- **Admin**: `admin@demo.com` (`+919876543213`)
 
-**Terminal 2: Frontend**
-```bash
-# From the root directory
-npm run dev
-```
-Navigate to `http://localhost:5173`.
+---
 
-### 5. Running Tests, CI & Builds
-To run the automated Vitest backend integration tests (8 files, 68 tests):
-```bash
-cd server
-npm test
-```
+## Verification, Testing & IaC
 
-To run the full Playwright end-to-end browser verification suite (5 suites):
 ```bash
+# Typecheck frontend & backend
+npx tsc --noEmit && cd server && npx tsc --noEmit
+
+# Build production artifacts
+npm run build && cd server && npm run build
+
+# Validate OpenAPI 3.1.0 spec
+npm run openapi:validate
+
+# Backend Vitest suite against PostgreSQL + PostGIS + Redis (9 files, 72 tests)
+cd server && npm test
+
+# Full Playwright browser E2E suite against compiled server + Vite preview (6 suites)
 npm run test:e2e
 ```
 
-GitHub Actions CI (`.github/workflows/ci.yml`) automatically runs frontend/backend `tsc --noEmit`, production builds, `prisma migrate deploy`, `npm run seed`, Vitest backend tests, and Playwright E2E tests on pushes and pull requests to `main`.
-
-To build for production:
-```bash
-# Build frontend
-npm run build
-
-# Build backend
-cd server
-npm run build
-```
-
----
-
-## 🔑 Demo Accounts
-
-The following accounts are generated during `npm run seed` (`npx prisma db seed`).
-**Password for all demo accounts**: `password123`
-
-- **Farmer**: `farmer@demo.com`
-- **FPO**: `fpo@demo.com`
-- **Buyer**: `buyer@demo.com`
-- **Admin**: `admin@demo.com`
-
----
-
-## 🔌 API Overview
-
-All routes are prefixed with `/api`.
-- `/auth`: Registration, Login, Token validation (`/me`)
-- `/produce`: Inventory listing, editing, filtering, and deletion
-- `/requirements`: Buyer demand posting, visibility isolation, and tracking
-- `/matches`: Deterministic case-insensitive matching connecting requirements to produce
-- `/orders`: Order creation, tracking, strict status updates, timeline events, payment/escrow lookups
-- `/payments`: Simulated mock payment intent generation and dev-only webhook simulation
-- `/escrow`: Append-only internal ledger tracking simulated fund locks, releases, and cancellation refunds
-
----
-
-## ⚠️ Known Limitations
-- **SQLite Database**: The database is local file-based and does not scale horizontally. Production scale requires migrating `schema.prisma` to PostgreSQL.
-- **Simulated Financials**: Payments and Escrow do not connect to a real banking or payment gateway.
-- **Mocked AI**: Charts, price intelligence, assistant responses, and computer vision results are simulated for UI demonstration purposes only.
-
-For detailed architecture handovers, please read `PROJECT_HANDOVER.md` and review the `docs/` folder.
+- **CI/CD**: `.github/workflows/ci.yml` spins up `postgis/postgis:16-3.4-alpine` and `redis:7-alpine` to run typechecks, builds, OpenAPI validation, migrations, Vitest, and Playwright E2E. `.github/workflows/deploy-staging.yml` handles ECR image push and ECS Fargate rollout.
+- **Terraform (AWS Mumbai `ap-south-1`)**: See `infra/terraform/README.md` for VPC, Multi-AZ-ready RDS PostgreSQL 16 (PITR), encrypted ElastiCache Redis 7, S3/CloudFront, ECS Fargate, and CloudWatch alarms.
+- **Security Sign-off**: See `docs/phase1_security_checklist.md`.

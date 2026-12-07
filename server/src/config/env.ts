@@ -5,7 +5,20 @@ export const ENV = {
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: process.env.PORT ? Number(process.env.PORT) : 3001,
   DATABASE_URL: process.env.DATABASE_URL,
+  DIRECT_URL: process.env.DIRECT_URL,
+  REDIS_URL: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
   JWT_SECRET: process.env.JWT_SECRET,
+  JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET,
+  JWT_ACCESS_TTL: process.env.JWT_ACCESS_TTL || '15m',
+  JWT_REFRESH_TTL: process.env.JWT_REFRESH_TTL || '30d',
+  OTP_PROVIDER: (process.env.OTP_PROVIDER || 'mock').toLowerCase(),
+  MSG91_AUTH_KEY: process.env.MSG91_AUTH_KEY || '',
+  MSG91_TEMPLATE_ID: process.env.MSG91_TEMPLATE_ID || '',
+  SENTRY_DSN: process.env.SENTRY_DSN || '',
+  LOG_LEVEL: process.env.LOG_LEVEL || (process.env.NODE_ENV === 'test' ? 'silent' : 'info'),
+  TRUST_PROXY: process.env.TRUST_PROXY === 'true',
+  DISABLE_WORKERS: process.env.DISABLE_WORKERS === 'true',
+  ENABLE_API_DOCS: process.env.ENABLE_API_DOCS === 'true',
   CORS_ORIGINS: process.env.CORS_ORIGINS
     ? process.env.CORS_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
     : [],
@@ -38,7 +51,6 @@ export function validateEnv() {
     if (ENV.NODE_ENV === 'production') {
       console.warn('WARNING: CORS_ORIGINS is empty in production. The API may reject all cross-origin requests.');
     } else {
-      // In development, default to local vite port if missing
       ENV.CORS_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
     }
   }

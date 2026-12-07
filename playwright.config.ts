@@ -1,5 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
+const e2eDbUrl =
+  process.env.E2E_DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_e2e?schema=public';
+const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -20,14 +24,19 @@ export default defineConfig({
   webServer: [
     {
       command: 'node server/dist/index.js',
-      url: 'http://127.0.0.1:3001/api/health',
+      url: 'http://127.0.0.1:3001/api/health/ready',
       reuseExistingServer: false,
       env: {
         NODE_ENV: 'development',
         PORT: '3001',
-        DATABASE_URL: 'file:./e2e.db',
+        DATABASE_URL: e2eDbUrl,
+        DIRECT_URL: e2eDbUrl,
+        REDIS_URL: redisUrl,
         JWT_SECRET: 'e2e-test-secret-key-at-least-32-characters',
+        JWT_REFRESH_SECRET: 'e2e-test-refresh-secret-at-least-32-chars',
+        OTP_PROVIDER: 'mock',
         CORS_ORIGINS: 'http://localhost:4173,http://127.0.0.1:4173',
+        LOG_LEVEL: 'warn',
       },
     },
     {

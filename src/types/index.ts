@@ -1,11 +1,14 @@
-export type Role = 'FARMER' | 'FPO' | 'BUYER' | 'ADMIN';
+export type Role = 'FARMER' | 'FPO' | 'BUYER' | 'TRAVELLER' | 'ADMIN';
 
 export interface User {
   id: string;
   name: string;
-  email: string;
+  email?: string | null;
+  phone?: string | null;
+  phoneVerified?: boolean;
   role: Role;
   location?: string | null;
+  verificationStatus?: string;
 }
 
 export interface Produce {

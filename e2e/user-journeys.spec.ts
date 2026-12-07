@@ -158,7 +158,11 @@ test.describe.serial('Farmer Connect Specification E2E Verification Suites', () 
 
     // 5. Expired/corrupt JWT redirects cleanly to /login with notice on reload
     expectedStatus = 401;
-    await page.evaluate(() => localStorage.setItem('token', 'corrupted.jwt.token'));
+    await page.context().clearCookies();
+    await page.evaluate(() => {
+      localStorage.setItem('token', 'corrupted.jwt.token');
+      localStorage.removeItem('refreshToken');
+    });
     await page.goto('/orders', { waitUntil: 'networkidle' });
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.locator('.alert-box.error')).toContainText('session expired');
@@ -649,6 +653,49 @@ test.describe.serial('Farmer Connect Specification E2E Verification Suites', () 
     await listBtn.click();
     await expect(page.locator('.alert-box.success')).toContainText('Produce listing added successfully!');
 
+    assertClean();
+  });
+
+  test('Suite 6 — Silent Token Refresh, Phone OTP UI & Infrastructure Readiness (Workstreams 3, 4, 6)', async ({ page }) => {
+    let expectedStatus: number | null = null;
+    const assertClean = await attachErrorListeners(page, status => expectedStatus !== null && status === expectedStatus);
+
+    // 1. Verify /api/health/ready reports Postgres + PostGIS + Redis ready and /api/openapi.json serves OpenAPI 3.1
+    const readyResp = await page.request.get(`${API_URL}/health/ready`);
+    expect(readyResp.status()).toBe(200);
+    const readyBody = await readyResp.json();
+    expect(readyBody.checks.postgres.ok).toBe(true);
+    expect(readyBody.checks.postgis.ok).toBe(true);
+    expect(readyBody.checks.redis.ok).toBe(true);
+
+    const specResp = await page.request.get(`${API_URL}/openapi.json`);
+    expect(specResp.status()).toBe(200);
+    expect((await specResp.json()).openapi).toBe('3.1.0');
+
+    // 2. Verify Phone OTP UI flow renders sandbox label and sends OTP request cleanly
+    const otpPhone = `+9196${String(Date.now()).slice(-8)}`;
+    await page.goto('/login', { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Phone OTP' }).click();
+    await expect(page.getByText('SANDBOX · MOCK OTP IN DEV/TEST')).toBeVisible();
+    await page.fill('#auth-otp-phone', otpPhone);
+    await page.getByRole('button', { name: 'Send 6-Digit OTP' }).click();
+    await expect(page.locator('.alert-box.success')).toContainText('OTP dispatched');
+
+    // 3. Verify silent refresh on expired access JWT recovers session seamlessly without forcing logout
+    await loginAs(page, 'farmer@demo.com', 'FARMER Dashboard');
+    await page.locator('aside.sidebar nav button', { hasText: 'My Produce' }).click();
+    // Replace access token with invalid/expired value while keeping valid refreshToken in localStorage + cookie
+    expectedStatus = 401;
+    await page.evaluate(() => localStorage.setItem('token', 'expired.access.token'));
+    await page.getByRole('button', { name: 'List Produce' }).click();
+    // Silent refresh should rotate token and let the produce POST succeed cleanly without redirecting to /login
+    await expect(page.locator('.alert-box.success')).toContainText('Produce listing added successfully!');
+    expectedStatus = null;
+    await expect(page).toHaveURL(/\/produce$/);
+    const refreshedAccess = await page.evaluate(() => localStorage.getItem('token'));
+    expect(refreshedAccess).not.toBe('expired.access.token');
+
+    await logout(page);
     assertClean();
   });
 });

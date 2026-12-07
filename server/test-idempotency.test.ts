@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
-import { prisma } from './src/prismaClient';
-import { PaymentService } from './src/services/paymentService';
-import { EscrowService } from './src/services/escrowService';
+import { prisma } from './src/infra/prisma';
+import { PaymentService } from './src/modules/payments/payments.service';
+import { EscrowService } from './src/modules/escrow/escrow.service';
 
 describe('Idempotency Regression', () => {
   let paymentService: PaymentService;
