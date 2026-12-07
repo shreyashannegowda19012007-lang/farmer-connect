@@ -11,7 +11,12 @@ import { httpLogger } from './config/logger';
 import { attachSentryErrorHandler, captureError, initSentry } from './config/sentry';
 import { requestIdMiddleware } from './infra/middleware/requestId';
 import { authenticate, authorize } from './infra/middleware/auth';
-import { triggerReconciliationJob } from './infra/queues';
+import {
+  registerPayoutExecutor,
+  registerReconciliationExecutor,
+  registerReservationSweeper,
+  triggerReconciliationJob,
+} from './infra/queues';
 
 import authRoutes from './modules/auth/auth.routes';
 import userRoutes from './modules/users/users.routes';
@@ -32,12 +37,24 @@ import tripsRoutes, { travellerProfileRouter } from './modules/trips/trips.route
 import { bookingsRouter, cartRouter } from './modules/bookings/bookings.routes';
 import { bookingsService } from './modules/bookings/bookings.service';
 import handoverRoutes from './modules/handover/handover.routes';
+import webhooksRoutes from './modules/webhooks/webhooks.routes';
+import {
+  adminSettlementsRouter,
+  invoicesRouter,
+  payoutsRouter,
+} from './modules/settlements/settlements.routes';
+import { payoutService } from './modules/settlements/payout.service';
+import { reconciliationService } from './modules/reconciliation/reconciliation.service';
 
 initSentry();
 validateEnv();
 
 export function createApp() {
   const app = express();
+
+  registerReservationSweeper(() => bookingsService.sweepExpiredReservations());
+  registerPayoutExecutor(payoutId => payoutService.executePayoutTransfer(payoutId));
+  registerReconciliationExecutor(triggeredBy => reconciliationService.runDailyReconciliation(triggeredBy));
 
   if (ENV.TRUST_PROXY) {
     app.set('trust proxy', 1);
@@ -72,6 +89,10 @@ export function createApp() {
     })
   );
   app.use(cookieParser());
+
+  // Webhooks MUST receive the raw Buffer BEFORE express.json() parses the payload
+  app.use('/api/webhooks', express.raw({ type: 'application/json', limit: '512kb' }), webhooksRoutes);
+
   app.use(express.json({ limit: '1mb' }));
 
   // OpenAPI 3.1 JSON & Swagger UI (disabled in production unless ENABLE_API_DOCS=true)
@@ -123,6 +144,9 @@ export function createApp() {
   app.use('/api/media', mediaRoutes);
   app.use('/api/farmers', farmersRoutes);
   app.use('/api/fpo', fpoRoutes);
+  app.use('/api/invoices', invoicesRouter);
+  app.use('/api/payouts', payoutsRouter);
+  app.use('/api/admin', adminSettlementsRouter);
   app.use('/api/admin/kyc', adminKycRoutes);
   app.use('/api/admin/audit-logs', auditRoutes);
   app.use('/api/health', healthRoutes);
@@ -137,7 +161,7 @@ export function createApp() {
     }
   });
 
-  // Admin reconciliation job trigger via BullMQ + Redis
+  // Admin reconciliation job trigger via BullMQ + Redis & historical runs
   app.post('/api/admin/reconciliation/run', authenticate, authorize(['ADMIN']), async (req, res) => {
     try {
       const result = await triggerReconciliationJob();
@@ -145,6 +169,17 @@ export function createApp() {
     } catch (err) {
       req.log?.error({ err }, 'Reconciliation job failed');
       res.status(500).json({ success: false, message: 'Failed to run reconciliation job' });
+    }
+  });
+
+  app.get('/api/admin/reconciliation/runs', authenticate, authorize(['ADMIN']), async (req, res) => {
+    try {
+      const limit = req.query.limit ? Number(req.query.limit) : 30;
+      const runs = await reconciliationService.listRecentRuns(limit);
+      res.json({ success: true, data: { runs } });
+    } catch (err) {
+      req.log?.error({ err }, 'List reconciliation runs error');
+      res.status(500).json({ success: false, message: 'Failed to fetch reconciliation runs' });
     }
   });
 

@@ -23,6 +23,10 @@ class BookingsHandoverScreen extends StatefulWidget {
 class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
   List<BookingOrderModel> _orders = [];
   final Map<String, HandoverPassModel> _passes = {};
+  final Map<String, BookingPaymentModel?> _payments = {};
+  List<TravellerInvoiceModel> _invoices = const [];
+  String _paymentMode = 'SIMULATED';
+  String? _paymentDisclosure;
   bool _loading = true;
   String? _error;
 
@@ -47,8 +51,21 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
     });
     try {
       final list = await widget.repository.fetchMyBookings();
+      final cfg = await widget.repository.fetchPaymentModeConfig();
+      final invs = await widget.repository.fetchMyInvoices();
+      final paymentEntries = await Future.wait(
+        list.map((o) async => MapEntry(o.id, await widget.repository.fetchOrderPayment(o.id))),
+      );
       if (!mounted) return;
-      setState(() => _orders = list);
+      setState(() {
+        _orders = list;
+        _paymentMode = cfg.mode;
+        _paymentDisclosure = cfg.disclosure;
+        _invoices = invs;
+        _payments
+          ..clear()
+          ..addEntries(paymentEntries);
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -67,6 +84,8 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
     }
   }
 
+  String _fmtPaise(int paise) => '₹${(paise / 100).toStringAsFixed(2)}';
+
   @override
   Widget build(BuildContext context) {
     final t = widget.localeController.t;
@@ -75,8 +94,25 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('${t('bookings_title')} (${_orders.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('${t('bookings_title')} (${_orders.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              Chip(label: Text(_paymentMode, style: const TextStyle(fontSize: 11))),
+            ],
+          ),
           const SizedBox(height: 8),
+          if (_paymentDisclosure != null && _paymentDisclosure!.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBE6),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFE58F)),
+              ),
+              child: Text(_paymentDisclosure!, style: const TextStyle(fontSize: 12, color: Color(0xFF614700))),
+            ),
           const Text(
             'Free cancellation >= 2 hours before pickup window; missed slots may be marked NO_SHOW.',
             style: TextStyle(fontSize: 12, color: Colors.black54),
@@ -91,6 +127,7 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
           else
             ..._orders.map((order) {
               final pass = _passes[order.id];
+              final payment = _payments[order.id];
               final canShowPass = order.fulfillmentMode == 'ROUTE_PICKUP' &&
                   ['RESERVED', 'CONFIRMED', 'READY_FOR_PICKUP'].contains(order.status);
               final canCancel = ['RESERVED', 'CONFIRMED', 'PENDING'].contains(order.status);
@@ -110,6 +147,21 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
                       ),
                       Text('${order.agreedQuantity} ${order.unit} @ ₹${order.agreedPrice}/${order.unit} · ${order.supplierName}'),
                       if (order.pickupPointName != null) Text('Pickup: ${order.pickupPointName}'),
+                      if (payment != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Payment: ${payment.status} (${_fmtPaise(payment.amountPaise)})'
+                          '${payment.refundedAmountPaise > 0 ? ' · Refunded: ${_fmtPaise(payment.refundedAmountPaise)}' : ''}',
+                          style: const TextStyle(fontSize: 12, color: Colors.black87),
+                        ),
+                        ...payment.refunds.map(
+                          (rf) => Text(
+                            'Refund ${rf.status}: ${_fmtPaise(rf.amountPaise)} (${rf.reason})'
+                            '${rf.cancellationFeePaise > 0 ? ' · Fee ${_fmtPaise(rf.cancellationFeePaise)}' : ''}',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF1F538D)),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 8,
@@ -164,6 +216,21 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
                 ),
               );
             }),
+          if (_invoices.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('Receipts & Credit Notes', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            ..._invoices.map(
+              (inv) => Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text(inv.invoiceNumber),
+                  subtitle: Text(inv.invoiceType),
+                  trailing: Text(_fmtPaise(inv.grandTotalPaise), style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

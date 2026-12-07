@@ -375,6 +375,33 @@ export interface Order {
   events?: OrderEvent[];
 }
 
+export type PaymentMode = 'SIMULATED' | 'TEST_MODE' | 'LIVE';
+
+export interface PaymentPublicConfig {
+  provider: 'mock' | 'razorpay';
+  mode: PaymentMode;
+  isSimulation: boolean;
+  razorpayKeyId?: string | null;
+  commissionBps: number;
+  gstOnCommissionBps: number;
+  lateCancelFeeBps: number;
+  noShowFeeBps: number;
+  disclosure: string;
+}
+
+export interface RefundItem {
+  id: string;
+  paymentId: string;
+  orderId: string;
+  amountPaise: number;
+  cancellationFeePaise: number;
+  reason: string;
+  status: 'INITIATED' | 'PROCESSING' | 'PROCESSED' | 'FAILED';
+  notes?: string | null;
+  processedAt?: string | null;
+  createdAt: string;
+}
+
 export interface Payment {
   id: string;
   orderId: string;
@@ -384,9 +411,100 @@ export interface Payment {
   status: 'PENDING' | 'AUTHORIZED' | 'CAPTURED' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
   provider: string;
   providerTxId?: string;
+  providerOrderId?: string | null;
+  providerPaymentId?: string | null;
+  grossAmountPaise?: number | null;
+  platformFeePaise?: number;
+  gstOnFeePaise?: number;
+  netFarmerPayoutPaise?: number;
+  refundedAmountPaise?: number;
+  capturedAt?: string | null;
   idempotencyKey: string;
   failureReason?: string;
   completedAt?: string;
+  refunds?: RefundItem[];
+}
+
+export interface FarmerPayoutItem {
+  id: string;
+  orderId: string;
+  paymentId: string;
+  farmerId: string;
+  fpoId?: string | null;
+  settlementBatchId?: string | null;
+  providerTransferId?: string | null;
+  grossAmountPaise: number;
+  platformFeePaise: number;
+  gstOnFeePaise: number;
+  netPayoutPaise: number;
+  status: 'SCHEDULED' | 'PROCESSING' | 'TRANSFERRED' | 'FAILED' | 'REVERSED' | 'ON_HOLD';
+  scheduledFor: string;
+  transferredAt?: string | null;
+  failureReason?: string | null;
+  retryCount: number;
+  farmer?: { id: string; name: string; email?: string | null; phone?: string | null };
+  order?: { id: string; status: string; fulfillmentMode?: string; produce?: { crop: string } };
+  settlementBatch?: { id: string; batchCode: string; status: string } | null;
+}
+
+export interface GstInvoiceItem {
+  id: string;
+  invoiceNumber: string;
+  orderId: string;
+  paymentId: string;
+  invoiceType: 'BUYER_RECEIPT' | 'COMMISSION_TAX_INVOICE' | 'CREDIT_NOTE' | string;
+  issuerName: string;
+  issuerGstin: string;
+  recipientUserId: string;
+  recipientName: string;
+  recipientGstin?: string | null;
+  taxableAmountPaise: number;
+  cgstRateBps: number;
+  sgstRateBps: number;
+  igstRateBps: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  totalTaxPaise: number;
+  grandTotalPaise: number;
+  hsnSacCode: string;
+  issuedAt: string;
+  order?: { id: string; status: string; produce?: { crop: string } };
+}
+
+export interface SettlementBatchItem {
+  id: string;
+  batchCode: string;
+  periodStart: string;
+  periodEnd: string;
+  totalPayoutsCount: number;
+  totalGrossPaise: number;
+  totalCommissionPaise: number;
+  totalGstPaise: number;
+  totalNetPayoutPaise: number;
+  status: 'OPEN' | 'PROCESSING' | 'COMPLETED' | 'PARTIAL_FAILURE';
+  completedAt?: string | null;
+  createdAt: string;
+}
+
+export interface ReconciliationRunItem {
+  id: string;
+  runDate: string;
+  status: 'MATCHED' | 'DISCREPANCY_FOUND' | 'FAILED';
+  checkedPaymentsCount: number;
+  checkedLedgerEntriesCount: number;
+  checkedPayoutsCount: number;
+  checkedRefundsCount: number;
+  totalCapturedPaise: number;
+  totalEscrowLockedPaise: number;
+  totalEscrowReleasedPaise: number;
+  totalRefundedPaise: number;
+  totalPayoutsPaise: number;
+  discrepancyPaise: number;
+  discrepancies: string[];
+  triggeredBy: string;
+  startedAt: string;
+  completedAt?: string | null;
 }
 
 export interface EscrowEntry {

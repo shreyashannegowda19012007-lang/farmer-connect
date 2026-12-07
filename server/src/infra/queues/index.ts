@@ -1,5 +1,4 @@
 import { Queue, Worker, QueueEvents, Job } from 'bullmq';
-import { prisma } from '../prisma';
 import { ENV } from '../../config/env';
 import { logger } from '../../config/logger';
 
@@ -26,9 +25,19 @@ export interface ReservationSweepJobData {
 }
 
 export interface ReconciliationReport {
+  runId?: string;
   checkedAt: string;
+  status?: string;
   totalPaymentsChecked: number;
   totalLedgerEntriesChecked: number;
+  checkedPayoutsCount?: number;
+  checkedRefundsCount?: number;
+  totalCapturedPaise?: number;
+  totalEscrowLockedPaise?: number;
+  totalEscrowReleasedPaise?: number;
+  totalRefundedPaise?: number;
+  totalPayoutsPaise?: number;
+  discrepancyPaise?: number;
   discrepancies: string[];
   balanced: boolean;
 }
@@ -46,58 +55,33 @@ let reservationsQueue: Queue<ReservationSweepJobData> | null = null;
 let reconciliationEvents: QueueEvents | null = null;
 
 export type ReservationSweeperHandler = () => Promise<{ expiredReservations: number; expiredOrders: number }>;
+export type PayoutExecutorHandler = (payoutId: string) => Promise<unknown>;
+export type ReconciliationExecutorHandler = (triggeredBy: string) => Promise<ReconciliationReport>;
+
 let reservationSweeperHandler: ReservationSweeperHandler | null = null;
+let payoutExecutorHandler: PayoutExecutorHandler | null = null;
+let reconciliationExecutorHandler: ReconciliationExecutorHandler | null = null;
 
 export function registerReservationSweeper(handler: ReservationSweeperHandler) {
   reservationSweeperHandler = handler;
 }
 
+export function registerPayoutExecutor(handler: PayoutExecutorHandler) {
+  payoutExecutorHandler = handler;
+}
+
+export function registerReconciliationExecutor(handler: ReconciliationExecutorHandler) {
+  reconciliationExecutorHandler = handler;
+}
+
 const activeWorkers: Worker[] = [];
 
-export async function runReconciliationCheck(): Promise<ReconciliationReport> {
-  const payments = await prisma.payment.findMany({
-    where: { status: { in: ['CAPTURED', 'REFUNDED'] } },
-    include: {
-      order: { select: { id: true, status: true } },
-      escrowEntries: true,
-    },
-  });
-
-  const allLedgerEntries = await prisma.escrowLedger.findMany();
-  const discrepancies: string[] = [];
-
-  for (const payment of payments) {
-    const locked = payment.escrowEntries.find(e => e.entryType === 'ESCROW_LOCKED');
-    const released = payment.escrowEntries.find(e => e.entryType === 'ESCROW_RELEASED');
-    const cancelled = payment.escrowEntries.find(e => e.entryType === 'ESCROW_CANCELLED');
-
-    if (locked && locked.amount !== payment.amount) {
-      discrepancies.push(`Payment ${payment.id}: locked amount ${locked.amount} !== payment amount ${payment.amount}`);
-    }
-    if (released && (!locked || released.amount !== locked.amount)) {
-      discrepancies.push(`Payment ${payment.id}: ESCROW_RELEASED mismatch with ESCROW_LOCKED`);
-    }
-    if (released && payment.order.status !== 'DELIVERED' && payment.order.status !== 'PICKED_UP') {
-      discrepancies.push(`Payment ${payment.id}: ESCROW_RELEASED on non-DELIVERED/PICKED_UP order ${payment.orderId}`);
-    }
-    if (cancelled && (!locked || cancelled.amount !== locked.amount)) {
-      discrepancies.push(`Payment ${payment.id}: ESCROW_CANCELLED mismatch with ESCROW_LOCKED`);
-    }
-    if (payment.status === 'REFUNDED' && locked && !cancelled) {
-      discrepancies.push(`Payment ${payment.id}: REFUNDED with locked escrow missing ESCROW_CANCELLED`);
-    }
-    if (released && cancelled) {
-      discrepancies.push(`Payment ${payment.id}: both ESCROW_RELEASED and ESCROW_CANCELLED exist`);
-    }
+export async function runReconciliationCheck(triggeredBy = 'MANUAL'): Promise<ReconciliationReport> {
+  if (reconciliationExecutorHandler) {
+    return await reconciliationExecutorHandler(triggeredBy);
   }
-
-  return {
-    checkedAt: new Date().toISOString(),
-    totalPaymentsChecked: payments.length,
-    totalLedgerEntriesChecked: allLedgerEntries.length,
-    discrepancies,
-    balanced: discrepancies.length === 0,
-  };
+  const { reconciliationService } = await import('../../modules/reconciliation/reconciliation.service');
+  return await reconciliationService.runDailyReconciliation(triggeredBy);
 }
 
 function getOrCreateQueues() {
@@ -141,19 +125,36 @@ export function startWorkers(): void {
   const payoutWorker = new Worker(
     'payouts',
     async job => {
-      logger.debug({ jobId: job.id }, 'Processed scheduled payout stub job');
-      return { simulated: true };
+      const payoutId = typeof job.data?.payoutId === 'string' ? job.data.payoutId : '';
+      logger.debug({ jobId: job.id, payoutId }, 'Processing scheduled farmer payout job');
+      if (payoutId && payoutExecutorHandler) {
+        return await payoutExecutorHandler(payoutId);
+      }
+      return { skipped: true };
     },
     { connection: queueConnection }
   );
 
   const reconciliationWorker = new Worker<Record<string, unknown>, ReconciliationReport>(
     'reconciliation',
-    async () => {
-      return await runReconciliationCheck();
+    async job => {
+      const triggeredBy =
+        typeof job.data?.triggeredBy === 'string' ? job.data.triggeredBy : 'SCHEDULED_DAILY';
+      return await runReconciliationCheck(triggeredBy);
     },
     { connection: queueConnection }
   );
+
+  // Schedule daily repeatable reconciliation job at 02:00 IST (20:30 UTC)
+  getOrCreateQueues()
+    .reconciliationQueue.upsertJobScheduler(
+      'daily-reconciliation',
+      { pattern: '0 2 * * *', tz: 'Asia/Kolkata' },
+      { name: 'daily-reconciliation', data: { triggeredBy: 'SCHEDULED_DAILY' } }
+    )
+    .catch(err => {
+      logger.warn({ err: err?.message }, 'Failed to register repeatable reconciliation cron');
+    });
 
   const aiWorker = new Worker(
     'ai-jobs',
@@ -212,6 +213,27 @@ export async function enqueueNotification(data: NotificationJobData): Promise<vo
   }
 }
 
+export async function enqueuePayoutTransfer(payoutId: string): Promise<void> {
+  if (ENV.NODE_ENV === 'test' || process.env.NODE_ENV === 'test') {
+    return;
+  }
+  try {
+    const { payoutsQueue: q } = getOrCreateQueues();
+    await q.add(
+      'execute-payout',
+      { payoutId },
+      {
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 5000 },
+        removeOnComplete: 50,
+        removeOnFail: 50,
+      }
+    );
+  } catch (err: any) {
+    logger.warn({ err: err?.message }, 'Failed to enqueue farmer payout transfer job');
+  }
+}
+
 export async function triggerReconciliationJob(): Promise<{ jobId: string; report: ReconciliationReport }> {
   const { reconciliationQueue: q } = getOrCreateQueues();
 
@@ -219,7 +241,10 @@ export async function triggerReconciliationJob(): Promise<{ jobId: string; repor
   if (activeWorkers.length === 0) {
     const worker = new Worker<Record<string, unknown>, ReconciliationReport>(
       'reconciliation',
-      async () => await runReconciliationCheck(),
+      async job =>
+        await runReconciliationCheck(
+          typeof job.data?.triggeredBy === 'string' ? job.data.triggeredBy : 'MANUAL_API'
+        ),
       { connection: queueConnection }
     );
     activeWorkers.push(worker);
@@ -230,7 +255,11 @@ export async function triggerReconciliationJob(): Promise<{ jobId: string; repor
     await reconciliationEvents.waitUntilReady();
   }
 
-  const job = await q.add('manual-reconciliation', { triggeredAt: new Date().toISOString() }, { removeOnComplete: 20 });
+  const job = await q.add(
+    'manual-reconciliation',
+    { triggeredAt: new Date().toISOString(), triggeredBy: 'MANUAL_API' },
+    { removeOnComplete: 20 }
+  );
   const report = await job.waitUntilFinished(reconciliationEvents, 10_000);
   return {
     jobId: String(job.id),

@@ -103,6 +103,52 @@ enum EscrowEntryType {
   ESCROW_CANCELLED
 }
 
+enum PayoutStatus {
+  SCHEDULED
+  PROCESSING
+  TRANSFERRED
+  FAILED
+  REVERSED
+  ON_HOLD
+}
+
+enum RefundStatus {
+  INITIATED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum RefundReason {
+  TRAVELLER_FREE_CANCEL
+  TRAVELLER_LATE_CANCEL
+  BUYER_CANCEL
+  FARMER_CANCEL
+  NO_SHOW
+  DISPUTE_RESOLUTION
+  ADMIN_OVERRIDE
+}
+
+enum SettlementBatchStatus {
+  OPEN
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILURE
+}
+
+enum ReconciliationStatus {
+  MATCHED
+  DISCREPANCY_FOUND
+  FAILED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
 enum VerificationStatus {
   UNVERIFIED
   PENDING
@@ -162,6 +208,17 @@ enum AuditAction {
   HANDOVER_OTP_GENERATED
   HANDOVER_CONFIRMED
   ORDER_NO_SHOW
+  WEBHOOK_RECEIVED
+  WEBHOOK_SIGNATURE_INVALID
+  PAYOUT_SCHEDULED
+  PAYOUT_TRANSFERRED
+  PAYOUT_FAILED
+  REFUND_INITIATED
+  REFUND_PROCESSED
+  INVOICE_GENERATED
+  SETTLEMENT_GENERATED
+  RECONCILIATION_RUN
+  RECONCILIATION_DISCREPANCY
 }
 
 model User {
@@ -196,10 +253,15 @@ model User {
   ordersAsSupplier  Order[]            @relation("OrderSupplier")
   verifiedHandovers HandoverRecord[]   @relation("HandoverVerifier")
   payments          Payment[]
-  escrowAsBuyer     EscrowLedger[]     @relation("EscrowBuyer")
-  escrowAsSupplier  EscrowLedger[]     @relation("EscrowSupplier")
-  refreshTokens     RefreshToken[]
-  auditLogs         AuditLog[]
+  escrowAsBuyer              EscrowLedger[]     @relation("EscrowBuyer")
+  escrowAsSupplier           EscrowLedger[]     @relation("EscrowSupplier")
+  refundsInitiated           Refund[]           @relation("RefundInitiator")
+  payoutsAsFarmer            FarmerPayout[]     @relation("PayoutFarmer")
+  payoutsAsFpo               FarmerPayout[]     @relation("PayoutFpo")
+  gstInvoices                GstInvoice[]       @relation("InvoiceRecipient")
+  settlementBatchesGenerated SettlementBatch[]  @relation("SettlementBatchGenerator")
+  refreshTokens              RefreshToken[]
+  auditLogs                  AuditLog[]
 }
 
 model TravellerProfile {
@@ -261,9 +323,13 @@ model FarmerProfile {
   kycSubmittedAt     DateTime?
   kycReviewedAt      DateTime?
   kycReviewedById    String?
-  kycRejectionReason String?
-  fpoId              String?
-  createdAt          DateTime  @default(now())
+  kycRejectionReason      String?
+  fpoId                   String?
+  razorpayLinkedAccountId String?   @unique
+  gstin                   String?
+  panMasked               String?
+  payoutsEnabled          Boolean   @default(false)
+  createdAt               DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -440,6 +506,9 @@ model Order {
   escrowEntries     EscrowLedger[]
   stockReservations StockReservation[]
   handoverRecord    HandoverRecord?
+  refunds           Refund[]
+  farmerPayout      FarmerPayout?
+  gstInvoices       GstInvoice[]
 
   @@index([buyerId])
   @@index([supplierId])
@@ -565,26 +634,190 @@ model OrderEvent {
 }
 
 model Payment {
-  id             String        @id @default(uuid())
-  orderId        String
-  buyerId        String
-  amount         Int           // Stored in paise (1/100 of INR)
-  currency       String        @default("INR")
-  status         PaymentStatus @default(PENDING)
-  provider       String        @default("MOCK_PROVIDER")
-  providerTxId   String?
-  idempotencyKey String        @unique
-  failureReason  String?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  completedAt    DateTime?
+  id                   String        @id @default(uuid())
+  orderId              String
+  buyerId              String
+  amount               Int           // Stored in paise (1/100 of INR)
+  currency             String        @default("INR")
+  status               PaymentStatus @default(PENDING)
+  provider             String        @default("mock")
+  providerTxId         String?
+  providerOrderId      String?       @unique
+  providerPaymentId    String?       @unique
+  providerSignature    String?
+  grossAmountPaise     Int?
+  platformFeePaise     Int           @default(0)
+  gstOnFeePaise        Int           @default(0)
+  gatewayFeePaise      Int           @default(0)
+  netFarmerPayoutPaise Int           @default(0)
+  capturedAt           DateTime?
+  refundedAmountPaise  Int           @default(0)
+  idempotencyKey       String        @unique
+  failureReason        String?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  completedAt          DateTime?
 
   order         Order          @relation(fields: [orderId], references: [id])
   buyer         User           @relation(fields: [buyerId], references: [id])
   escrowEntries EscrowLedger[]
+  refunds       Refund[]
+  farmerPayouts FarmerPayout[]
+  gstInvoices   GstInvoice[]
 
   @@index([orderId])
   @@index([buyerId])
+  @@index([status])
+}
+
+model WebhookEvent {
+  id              String        @id @default(uuid())
+  provider        String
+  providerEventId String        @unique
+  eventType       String
+  payloadHash     String
+  payload         Json
+  status          WebhookStatus @default(RECEIVED)
+  errorMessage    String?
+  processedAt     DateTime?
+  createdAt       DateTime      @default(now())
+
+  @@index([provider, eventType, createdAt])
+}
+
+model Refund {
+  id                   String       @id @default(uuid())
+  paymentId            String
+  orderId              String
+  idempotencyKey       String       @unique
+  providerRefundId     String?      @unique
+  amountPaise          Int
+  cancellationFeePaise Int          @default(0)
+  reason               RefundReason
+  status               RefundStatus @default(INITIATED)
+  initiatedById        String?
+  notes                String?
+  processedAt          DateTime?
+  failureReason        String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  payment     Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  initiatedBy User?   @relation("RefundInitiator", fields: [initiatedById], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@index([orderId])
+  @@index([status])
+}
+
+model SettlementBatch {
+  id                   String                @id @default(uuid())
+  batchCode            String                @unique
+  periodStart          DateTime
+  periodEnd            DateTime
+  totalPayoutsCount    Int
+  totalGrossPaise      Int
+  totalCommissionPaise Int
+  totalGstPaise        Int
+  totalNetPayoutPaise  Int
+  status               SettlementBatchStatus @default(OPEN)
+  generatedById        String?
+  completedAt          DateTime?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  generatedBy User?          @relation("SettlementBatchGenerator", fields: [generatedById], references: [id], onDelete: SetNull)
+  payouts     FarmerPayout[]
+}
+
+model FarmerPayout {
+  id                 String       @id @default(uuid())
+  orderId            String       @unique
+  paymentId          String
+  farmerId           String
+  fpoId              String?
+  settlementBatchId  String?
+  idempotencyKey     String       @unique
+  providerTransferId String?      @unique
+  grossAmountPaise   Int
+  platformFeePaise   Int
+  gstOnFeePaise      Int
+  netPayoutPaise     Int
+  status             PayoutStatus @default(SCHEDULED)
+  scheduledFor       DateTime
+  transferredAt      DateTime?
+  failureReason      String?
+  retryCount         Int          @default(0)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment         Payment          @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  farmer          User             @relation("PayoutFarmer", fields: [farmerId], references: [id])
+  fpo             User?            @relation("PayoutFpo", fields: [fpoId], references: [id], onDelete: SetNull)
+  settlementBatch SettlementBatch? @relation(fields: [settlementBatchId], references: [id], onDelete: SetNull)
+
+  @@index([farmerId, status])
+  @@index([settlementBatchId])
+  @@index([status, scheduledFor])
+}
+
+model GstInvoice {
+  id                 String   @id @default(uuid())
+  invoiceNumber      String   @unique
+  orderId            String
+  paymentId          String
+  invoiceType        String   // COMMISSION_TAX_INVOICE | BUYER_RECEIPT | CREDIT_NOTE
+  issuerName         String
+  issuerGstin        String
+  recipientUserId    String
+  recipientName      String
+  recipientGstin     String?
+  taxableAmountPaise Int
+  cgstRateBps        Int
+  sgstRateBps        Int
+  igstRateBps        Int
+  cgstPaise          Int
+  sgstPaise          Int
+  igstPaise          Int
+  totalTaxPaise      Int
+  grandTotalPaise    Int
+  hsnSacCode         String
+  lineItems          Json
+  issuedAt           DateTime @default(now())
+  createdAt          DateTime @default(now())
+
+  order         Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment       Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  recipientUser User    @relation("InvoiceRecipient", fields: [recipientUserId], references: [id])
+
+  @@unique([paymentId, invoiceType])
+  @@index([orderId])
+  @@index([recipientUserId, issuedAt])
+}
+
+model ReconciliationRun {
+  id                        String               @id @default(uuid())
+  runDate                   DateTime
+  status                    ReconciliationStatus
+  checkedPaymentsCount      Int
+  checkedLedgerEntriesCount Int
+  checkedPayoutsCount       Int
+  checkedRefundsCount       Int
+  totalCapturedPaise        Int
+  totalEscrowLockedPaise    Int
+  totalEscrowReleasedPaise  Int
+  totalRefundedPaise        Int
+  totalPayoutsPaise         Int
+  discrepancyPaise          Int
+  discrepancies             Json
+  triggeredBy               String
+  startedAt                 DateTime
+  completedAt               DateTime?
+  createdAt                 DateTime             @default(now())
+
+  @@index([runDate])
   @@index([status])
 }
 

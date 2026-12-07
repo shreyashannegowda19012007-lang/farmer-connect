@@ -7,8 +7,10 @@ Welcome to the Farmer Connect project documentation. The files listed below cove
 - [Database Design](database_design.md): Covers the Prisma schema, indexing strategies, and database constraints.
 - [Phase 2 Supply & Onboarding Guide](phase2_onboarding_and_supply_guide.md): Details private KYC isolation, S3/local storage, rich produce listings, FPO delegation, EN/HI/KN l10n, and Flutter Farmer App Beta.
 - [Phase 3 Traveller & Booking Guide](phase3_traveller_and_booking_guide.md): Documents Traveller trips, PostGIS corridor search, directions caching, Redis atomic stock locks, dual-mode order state machine, OTP/QR handovers, and Flutter Traveller App Beta.
+- [Phase 4 Payments & Settlements Guide](phase4_payments_and_settlements_guide.md): Covers Razorpay Route & mock providers, integer-paise commission & GST engine, HMAC webhooks, automated payouts, refunds, CSV settlements, and daily reconciliation.
+- [Phase 4 Money-Path Security Review](phase4_money_path_security_review.md): Threat matrix, OWASP/payment controls, and hardening findings.
 - [Order and Logistics Design](order_and_logistics_design.md): Outlines the state machine used for order fulfillment and inventory reservations.
-- [Payment Design](payment_design.md): Describes the idempotency models and the simulation layer for payments.
+- [Payment Design](payment_design.md): Describes payment domain models, idempotency, Razorpay Route integration, refunds, and daily reconciliation.
 - [Frontend Architecture](frontend_completion_report.md): Final audit report on the frontend application, UI integrations, and prototypes.
 
 ## Reference

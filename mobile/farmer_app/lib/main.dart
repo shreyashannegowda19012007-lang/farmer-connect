@@ -72,7 +72,7 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
     _listingsRepo = ListingsRepository(apiClient: _apiClient);
     _onboardingRepo = OnboardingRepository(apiClient: _apiClient);
     _ordersRepo = OrdersRepository(apiClient: _apiClient);
-    _earningsRepo = EarningsRepository(ordersRepository: _ordersRepo);
+    _earningsRepo = EarningsRepository(ordersRepository: _ordersRepo, apiClient: _apiClient);
     _restoreSession();
   }
 

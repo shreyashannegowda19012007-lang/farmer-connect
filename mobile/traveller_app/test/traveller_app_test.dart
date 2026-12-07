@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:traveller_app/core/api_client.dart';
 import 'package:traveller_app/core/token_storage.dart';
+import 'package:traveller_app/features/bookings_handover/bookings_handover_screen.dart';
+import 'package:traveller_app/features/bookings_handover/bookings_repository.dart';
 import 'package:traveller_app/features/corridor_search/corridor_repository.dart';
 import 'package:traveller_app/l10n/app_strings.dart';
 import 'package:traveller_app/main.dart';
@@ -339,6 +341,99 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('OTP: 847291'), findsOneWidget);
       expect(find.byType(QrImageView), findsOneWidget);
+    });
+
+    testWidgets('BookingsHandoverScreen displays payment refund breakdown, policy fee, and GST credit note', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt'));
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/orders/mine') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'orders': [
+                {
+                  'id': 'ord-ref-1',
+                  'agreedQuantity': 10,
+                  'agreedPrice': 100,
+                  'status': 'CANCELLED',
+                  'fulfillmentMode': 'ROUTE_PICKUP',
+                  'produce': {'crop': 'Tomato', 'unit': 'KG'},
+                  'supplier': {'name': 'Ramanagara Farm'},
+                },
+              ],
+            },
+          });
+        }
+        if (opts.path == '/payments/config') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'mode': 'SIMULATED',
+              'disclosure': 'SIMULATED PAYMENTS: No real funds moved.',
+            },
+          });
+        }
+        if (opts.path == '/orders/ord-ref-1/payment') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'payment': {
+                'id': 'pmt-1',
+                'status': 'REFUNDED',
+                'amount': 100000,
+                'refundedAmountPaise': 90000,
+                'refunds': [
+                  {
+                    'id': 'rf-1',
+                    'amountPaise': 90000,
+                    'cancellationFeePaise': 10000,
+                    'reason': 'TRAVELLER_LATE_CANCEL',
+                    'status': 'PROCESSED',
+                  }
+                ],
+              }
+            },
+          });
+        }
+        if (opts.path == '/invoices/mine') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'invoices': [
+                {
+                  'id': 'inv-cn-1',
+                  'invoiceNumber': 'FC-2026-27-000009',
+                  'invoiceType': 'CREDIT_NOTE',
+                  'grandTotalPaise': 90000,
+                }
+              ],
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+      final repo = BookingsRepository(apiClient: api);
+      final localeCtrl = AppLocaleController();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: BookingsHandoverScreen(repository: repo, localeController: localeCtrl),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('SIMULATED'), findsOneWidget);
+      expect(find.textContaining('Refund PROCESSED: ₹900.00 (TRAVELLER_LATE_CANCEL) · Fee ₹100.00'), findsOneWidget);
+      expect(find.text('FC-2026-27-000009'), findsOneWidget);
     });
   });
 }

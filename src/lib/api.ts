@@ -203,3 +203,38 @@ export async function apiUpload<T = any>(
 
   return data;
 }
+
+export async function downloadAuthenticatedFile(endpoint: string, fallbackFilename: string): Promise<string> {
+  const url = `${API_BASE_URL}${endpoint}`;
+  const token = getToken();
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  let response = await fetch(url, { credentials: 'include', headers });
+  if (response.status === 401 && token) {
+    const refreshed = await performSilentRefresh();
+    if (refreshed) {
+      headers['Authorization'] = `Bearer ${refreshed}`;
+      response = await fetch(url, { credentials: 'include', headers });
+    }
+  }
+  if (!response.ok) {
+    throw new Error(`Failed to download file (HTTP ${response.status})`);
+  }
+
+  const text = await response.text();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const blob = new Blob([text], { type: response.headers.get('Content-Type') || 'text/plain;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  return text;
+}

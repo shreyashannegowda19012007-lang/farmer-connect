@@ -18,6 +18,7 @@ export function initSentry(): void {
       if (event.request?.headers) {
         delete event.request.headers.authorization;
         delete event.request.headers.cookie;
+        delete event.request.headers['x-razorpay-signature'];
       }
       if (event.user) {
         delete event.user.email;

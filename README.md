@@ -1,14 +1,15 @@
 # Farmer Connect
 
-Farmer Connect is a modular full-stack agricultural supply chain platform connecting local farmers and aggregators (FPOs) directly with commercial buyers, backed by **PostgreSQL 16 + PostGIS 3.4**, **Redis 7 + BullMQ**, **Phone OTP + Refresh Token Rotation**, **Immutable Audit Logging**, and **OpenAPI 3.1**.
+Farmer Connect is a modular full-stack agricultural supply chain platform connecting local farmers and aggregators (FPOs) directly with commercial buyers and highway travellers, backed by **PostgreSQL 16 + PostGIS 3.4**, **Redis 7 + BullMQ**, **Phone OTP + Refresh Token Rotation**, **Razorpay Route / Simulated Payments & Settlements**, **Immutable Audit Logging**, and **OpenAPI 3.1**.
 
-**Disclaimer**: Financial settlement (Payment Gateway & Escrow Ledger), deterministic crop matching, and AI intelligence modules remain in a **Simulation / Prototype** phase and are **not** approved for handling real fiat funds.
+**Disclaimer**: When `PAYMENT_PROVIDER=mock` (or `RAZORPAY_MODE=test`), payments, escrow, matching, directions, and AI insights run in **Simulation / Sandbox Test Mode** (`GET /api/payments/config`). Live real-money settlement is enabled only when configured with production credentials (`PAYMENT_PROVIDER=razorpay`, `RAZORPAY_MODE=live`).
 
 ---
 
 ## Architecture & Key Features
 
-- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `farmers`, `fpo`, `media`, `admin`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `geo`, `trips`, `bookings`, `handover`, `audit`, `health`).
+- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `farmers`, `fpo`, `media`, `admin`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `webhooks`, `settlements`, `reconciliation`, `geo`, `trips`, `bookings`, `handover`, `audit`, `health`).
+- **Payments, Escrow, GST & Daily Reconciliation (Phase 4)**: Integer-paise fee & GST calculator (`PLATFORM_COMMISSION_BPS`, `GST_ON_COMMISSION_BPS`), pluggable `PaymentProvider` (`MockPaymentProvider` / `RazorpayRouteProvider` Test & Live modes), raw-body HMAC-SHA256 webhooks (`/api/webhooks/razorpay`) with DB replay protection, scheduled Farmer Route payouts via BullMQ, unified free/late/no-show/dispute refunds, sequential GST tax invoices & receipts (`/api/invoices/*`), Settlement Batch CSV exports (`/admin/settlements`), and paise-exact daily reconciliation (`POST /api/admin/reconciliation/run`).
 - **Traveller Route-Pickup Marketplace (Phase 3)**: Self-registered `TRAVELLER` accounts, Trip planning (`routeGeo` PostGIS `LINESTRING`), pluggable Directions provider (`mock` / `google`) with Redis detour cache, PostGIS route corridor produce search (`ST_DWithin`, `ST_LineLocatePoint`), Pickup Slots, Multi-Stop Cart with atomic Redis stock locks + BullMQ expiry sweeper, Booking Groups, dual-mode Order state machine (`ROUTE_PICKUP`: `RESERVED -> CONFIRMED -> READY_FOR_PICKUP -> PICKED_UP` / `NO_SHOW`), and encrypted/hashed 6-digit OTP + QR handover verification.
 - **Farmer Onboarding, KYC & Media Security**: 4-step farmer onboarding (`/onboarding`), private KYC storage (`LocalStorageProvider` / AWS S3 + 300s signed URLs audited via `KYC_DOCUMENT_VIEWED`), sandbox KYC adapter (`SANDBOX` / HTTP Digio/Karza), Admin KYC Queue (`/admin/kyc`), and WebP-resized produce photo uploads (`sharp`, max 5/listing).
 - **FPO Sub-Accounts & Rich Listings**: Multi-unit produce (`KG`, `QUINTAL`, `TONNE`, `CRATE`, etc.), Retail/Bulk tiers, min/max order bounds, availability windows, pickup points, and FPO member delegation (`/fpo/members`).
@@ -87,4 +88,4 @@ cd ../traveller_app && flutter pub get && flutter analyze && flutter test
 
 - **CI/CD**: `.github/workflows/ci.yml` spins up `postgis/postgis:16-3.4-alpine` and `redis:7-alpine` to run typechecks, builds, OpenAPI validation, migrations, Vitest, Playwright E2E, plus matrix `flutter-test` jobs for both `mobile/farmer_app` and `mobile/traveller_app`. `.github/workflows/deploy-staging.yml` handles ECR image push and ECS Fargate rollout.
 - **Terraform (AWS Mumbai `ap-south-1`)**: See `infra/terraform/README.md` for VPC, Multi-AZ-ready RDS PostgreSQL 16 (PITR), encrypted ElastiCache Redis 7, S3/CloudFront, ECS Fargate, and CloudWatch alarms.
-- **Documentation & Security Sign-off**: See `docs/phase3_traveller_and_booking_guide.md`, `docs/phase2_onboarding_and_supply_guide.md`, and `docs/phase1_security_checklist.md`.
+- **Documentation & Security Sign-off**: See `docs/phase4_payments_and_settlements_guide.md`, `docs/phase4_money_path_security_review.md`, `docs/phase3_traveller_and_booking_guide.md`, `docs/phase2_onboarding_and_supply_guide.md`, and `docs/phase1_security_checklist.md`.

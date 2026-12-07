@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:farmer_app/core/api_client.dart';
 import 'package:farmer_app/core/token_storage.dart';
 import 'package:farmer_app/features/earnings/earnings_repository.dart';
+import 'package:farmer_app/features/earnings/earnings_screen.dart';
 import 'package:farmer_app/features/listings/listings_repository.dart';
 import 'package:farmer_app/features/onboarding/onboarding_repository.dart';
 import 'package:farmer_app/features/onboarding/onboarding_screen.dart';
@@ -428,6 +429,96 @@ void main() {
 
       await repo.markNoShow('ord-route-1', reason: 'Absent');
       expect(noShowCalled, isTrue);
+    });
+
+    testWidgets('EarningsScreen renders scheduled/transferred payouts, GST invoices & payment mode', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'valid-jwt'));
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/orders/mine') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'orders': [
+                {
+                  'id': 'ord-p4',
+                  'agreedQuantity': 10,
+                  'agreedPrice': 100,
+                  'status': 'PICKED_UP',
+                  'buyer': {'name': 'Traveller'},
+                  'produce': {'crop': 'Mango', 'unit': 'KG'},
+                },
+              ],
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/payments/config') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'provider': 'razorpay',
+              'mode': 'TEST_MODE',
+              'disclosure': 'RAZORPAY TEST MODE: Connected to Razorpay sandbox',
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/payouts/mine') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'payouts': [
+                {
+                  'id': 'pay-1',
+                  'orderId': 'ord-p4',
+                  'grossAmountPaise': 100000,
+                  'platformFeePaise': 5000,
+                  'gstOnFeePaise': 900,
+                  'netPayoutPaise': 94100,
+                  'status': 'TRANSFERRED',
+                  'providerTransferId': 'trf_mock_123',
+                  'order': {'produce': {'crop': 'Mango'}},
+                }
+              ],
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/invoices/mine') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'invoices': [
+                {
+                  'id': 'inv-1',
+                  'invoiceNumber': 'FC-2026-27-000001',
+                  'invoiceType': 'COMMISSION_TAX_INVOICE',
+                  'grandTotalPaise': 5900,
+                  'totalTaxPaise': 900,
+                  'hsnSacCode': '998599',
+                }
+              ],
+            },
+          }), 200);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = EarningsRepository(ordersRepository: OrdersRepository(apiClient: api), apiClient: api);
+      final localeCtrl = AppLocaleController();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EarningsScreen(repository: repo, localeController: localeCtrl),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('TEST_MODE'), findsOneWidget);
+      expect(find.textContaining('RAZORPAY TEST MODE'), findsOneWidget);
+      expect(find.textContaining('Net ₹941.00'), findsOneWidget);
+      expect(find.textContaining('FC-2026-27-000001'), findsOneWidget);
     });
   });
 }

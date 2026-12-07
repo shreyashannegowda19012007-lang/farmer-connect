@@ -294,7 +294,11 @@ async function main() {
 
   const verifiedProfile = await prisma.farmerProfile.upsert({
     where: { userId: farmer.id },
-    update: {},
+    update: {
+      razorpayLinkedAccountId: 'acc_sandbox_farmer_demo',
+      panMasked: 'ABCDE****F',
+      payoutsEnabled: true,
+    },
     create: {
       userId: farmer.id,
       displayName: 'Demo Farmer Farms',
@@ -306,6 +310,9 @@ async function main() {
       upiId: 'demofarmer@okicici',
       bankAccountLast4: '4321',
       ifscCode: 'SBIN0001234',
+      razorpayLinkedAccountId: 'acc_sandbox_farmer_demo',
+      panMasked: 'ABCDE****F',
+      payoutsEnabled: true,
       kycProviderRef: 'SANDBOX-SEED-VERIFIED',
       kycSubmittedAt: new Date(),
       kycReviewedAt: new Date(),
@@ -384,6 +391,34 @@ async function main() {
       state: 'Karnataka',
       pincode: '571301',
       fpoId: fpo.id,
+    },
+  });
+
+  await prisma.farmerProfile.upsert({
+    where: { userId: corridorFarmer.id },
+    update: {
+      razorpayLinkedAccountId: 'acc_sandbox_farmer_corridor',
+      panMasked: 'FGHIJ****K',
+      payoutsEnabled: true,
+    },
+    create: {
+      userId: corridorFarmer.id,
+      displayName: 'Channapatna Orchards Co',
+      preferredLanguage: 'kn',
+      village: 'Channapatna',
+      district: 'Ramanagara',
+      state: 'Karnataka',
+      pincode: '562160',
+      upiId: 'corridor@okicici',
+      bankAccountLast4: '9876',
+      ifscCode: 'SBIN0004321',
+      razorpayLinkedAccountId: 'acc_sandbox_farmer_corridor',
+      panMasked: 'FGHIJ****K',
+      payoutsEnabled: true,
+      kycProviderRef: 'SANDBOX-SEED-CORRIDOR',
+      kycSubmittedAt: new Date(),
+      kycReviewedAt: new Date(),
+      kycReviewedById: admin.id,
     },
   });
 

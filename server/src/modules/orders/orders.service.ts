@@ -4,6 +4,7 @@ import {
   FulfillmentMode,
   OrderStatus,
   ProduceStatus,
+  RefundReason,
   RequirementStatus,
   ReservationStatus,
   Role,
@@ -14,6 +15,7 @@ import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
 import { EscrowService } from '../escrow/escrow.service';
 import { handoverService } from '../handover/handover.service';
+import { calculateOrderGrossPaise, calculatePolicyCancellationSplit } from '../payments/feeCalculator';
 import { normalizeCrop, normalizeGrade, roundQuantity } from '../../utils/validation';
 import { validateOrderTransition } from './orders.stateMachine';
 
@@ -243,18 +245,34 @@ export class OrdersService {
       });
 
       let cancellationFeePaise = currentOrder.cancellationFeePaise;
+      let cancelReason: RefundReason =
+        actorRole === Role.FARMER || actorRole === Role.FPO
+          ? RefundReason.FARMER_CANCEL
+          : actorRole === Role.ADMIN
+            ? RefundReason.ADMIN_OVERRIDE
+            : RefundReason.BUYER_CANCEL;
+
       if (
         nextStatus === OrderStatus.CANCELLED &&
         currentOrder.fulfillmentMode === FulfillmentMode.ROUTE_PICKUP &&
         currentOrder.buyerId === actorId &&
         currentOrder.pickupWindowStart
       ) {
+        const grossPaise = calculateOrderGrossPaise(
+          currentOrder.agreedPrice,
+          currentOrder.agreedQuantity
+        );
         const msUntilPickup = currentOrder.pickupWindowStart.getTime() - Date.now();
         if (msUntilPickup < 2 * 3600_000) {
-          cancellationFeePaise = Math.round(currentOrder.agreedPrice * currentOrder.agreedQuantity * 100 * 0.1);
+          cancelReason = RefundReason.TRAVELLER_LATE_CANCEL;
+          cancellationFeePaise = calculatePolicyCancellationSplit(grossPaise, 'LATE_CANCEL').cancellationFeePaise;
         } else {
+          cancelReason = RefundReason.TRAVELLER_FREE_CANCEL;
           cancellationFeePaise = 0;
         }
+      } else if (nextStatus === OrderStatus.CANCELLED && currentOrder.fulfillmentMode === FulfillmentMode.ROUTE_PICKUP && currentOrder.buyerId === actorId) {
+        cancelReason = RefundReason.TRAVELLER_FREE_CANCEL;
+        cancellationFeePaise = 0;
       }
 
       const updated = await tx.order.update({
@@ -313,7 +331,12 @@ export class OrdersService {
           }
         }
 
-        cancelledEscrowCount = await escrowService.cancelOrderEscrowInTx(tx, orderId);
+        cancelledEscrowCount = await escrowService.cancelOrderEscrowInTx(tx, orderId, {
+          reason: cancelReason,
+          cancellationFeePaise,
+          actorId,
+          notes: (description && description.trim()) || undefined,
+        });
       }
 
       return updated;
@@ -380,7 +403,12 @@ export class OrdersService {
   async getLatestPayment(orderId: string, userId: string, role: Role) {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { payments: { orderBy: [{ createdAt: 'desc' }, { updatedAt: 'desc' }] } },
+      include: {
+        payments: {
+          include: { refunds: { orderBy: { createdAt: 'desc' } } },
+          orderBy: [{ createdAt: 'desc' }, { updatedAt: 'desc' }],
+        },
+      },
     });
     if (!order) throw new Error('ORDER_NOT_FOUND');
     if (order.buyerId !== userId && order.supplierId !== userId && role !== Role.ADMIN) {

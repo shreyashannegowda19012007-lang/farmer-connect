@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
-  BarChart3, Box, Check, ClipboardList, Leaf,
+  BarChart3, Box, Check, ClipboardList, FileText, Landmark, Leaf,
   LineChart, LogOut, Menu, Navigation, ScanLine, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck, UserCheck
 } from 'lucide-react';
@@ -31,6 +31,8 @@ import { AdminKycView } from './components/views/AdminKycView';
 import { FpoMembersView } from './components/views/FpoMembersView';
 import { TravellerTripsView } from './components/views/TravellerTripsView';
 import { TravellerCartView } from './components/views/TravellerCartView';
+import { AdminSettlementsView } from './components/views/AdminSettlementsView';
+import { InvoicesAndPayoutsView } from './components/views/InvoicesAndPayoutsView';
 
 interface NavItem {
   key: string;
@@ -45,6 +47,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.myProduce', label: 'My Produce', path: '/produce' },
     { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
@@ -56,6 +59,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.myProduce', label: 'My Produce', path: '/produce' },
     { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
@@ -65,6 +69,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.findProduce', label: 'Find Produce', path: '/find-produce' },
     { key: 'nav.reqMatches', label: 'Requirements & Matches', path: '/matches' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
   ],
   ADMIN: [
@@ -72,6 +77,8 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.allOrders', label: 'All Orders', path: '/orders' },
     { key: 'nav.adminMatches', label: 'Matches', path: '/matches' },
     { key: 'nav.escrow', label: 'Escrow Ledger', path: '/escrow' },
+    { key: 'nav.adminSettlements', label: 'Settlements & Reconciliation', path: '/admin/settlements' },
+    { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.adminKyc', label: 'Farmer KYC Queue', path: '/admin/kyc' },
     { key: 'nav.adminForecast', label: 'Demand & Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
@@ -82,6 +89,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.trips', label: 'My Trips & Route Search', path: '/trips' },
     { key: 'nav.cart', label: 'Route Cart & Booking', path: '/cart' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
   ],
 };
 
@@ -96,6 +104,8 @@ const icons: Record<string, typeof Box> = {
   '/matches': Users,
   '/orders': ClipboardList,
   '/escrow': ShieldCheck,
+  '/admin/settlements': Landmark,
+  '/invoices': FileText,
   '/admin/kyc': ShieldCheck,
   '/forecast': LineChart,
   '/quality': ScanLine,
@@ -722,6 +732,27 @@ function DashboardShell({
             element={
               <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
                 <EscrowLedgerView escrowEntries={escrowEntries} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/admin/settlements"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <AdminSettlementsView
+                  orders={orders}
+                  onOrdersUpdated={async () => {
+                    await Promise.all([fetchOrders(), fetchEscrowLedger()]);
+                  }}
+                />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/invoices"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'TRAVELLER', 'ADMIN']}>
+                <InvoicesAndPayoutsView role={role} />
               </RoleRoute>
             }
           />

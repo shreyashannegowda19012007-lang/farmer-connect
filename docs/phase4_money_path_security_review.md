@@ -1,0 +1,26 @@
+# Phase 4 — Money-Path Security Audit & Hardening Report
+
+**Scope**: All payment creation, signature verification, webhook ingestion, escrow lock/release, payout scheduling/transfers, refunds, GST invoices, settlement exports, and reconciliation endpoints in `server/src/`.
+
+---
+
+## Threat Matrix & Verified Controls
+
+| Attack Vector | Control Implemented | Verified Location |
+|---|---|---|
+| **Webhook Signature Forgery / Body Mutation** | `POST /api/webhooks/razorpay` mounts `express.raw({ type: 'application/json' })` BEFORE `express.json()`; rejects non-`Buffer` payloads with `400`; verifies exact raw `Buffer` HMAC-SHA256 using `crypto.timingSafeEqual`; invalid attempts return `401` and log `WEBHOOK_SIGNATURE_INVALID` without logging raw secrets/signatures. | [app.ts](file:///d:/farmer-connect-main/server/src/app.ts), [webhooks.routes.ts](file:///d:/farmer-connect-main/server/src/modules/webhooks/webhooks.routes.ts), [webhooks.service.ts](file:///d:/farmer-connect-main/server/src/modules/webhooks/webhooks.service.ts) |
+| **Webhook Replay Attack** | `WebhookEvent.providerEventId` carries a PostgreSQL `@unique` index inserted prior to business state mutation. Replays trigger `P2002` and return `200 { duplicate: true }` with zero ledger/payment changes. | [webhooks.service.ts](file:///d:/farmer-connect-main/server/src/modules/webhooks/webhooks.service.ts), [schema.prisma](file:///d:/farmer-connect-main/server/prisma/schema.prisma) |
+| **Client Price / Currency Tampering** | `PaymentService.createPayment` ignores client `amount`/`currency` fields, reading `Order.agreedPrice` & `Order.agreedQuantity` via `calculateOrderGrossPaise` and hardcoding `'INR'`. `POST /api/payments/:id/verify` cross-checks `providerOrderId` against `Payment.providerOrderId` and checks `signature` via `timingSafeEqual`. | [payments.service.ts](file:///d:/farmer-connect-main/server/src/modules/payments/payments.service.ts), [feeCalculator.ts](file:///d:/farmer-connect-main/server/src/modules/payments/feeCalculator.ts) |
+| **Floating-Point Rounding Drift** | `applyBpsHalfUp` uses exact `BigInt` multiplication + half-up integer division (`+ 5000n / 10000n`), plus explicit remainder allocation (`sgstPaise = gstOnFeePaise - cgstPaise`). Enforced at DB level via `CHECK` constraint `chk_farmer_payout_math`. | [feeCalculator.ts](file:///d:/farmer-connect-main/server/src/modules/payments/feeCalculator.ts), [migration.sql](file:///d:/farmer-connect-main/server/prisma/migrations/0004_phase4_payments_settlements_gst_reconciliation/migration.sql) |
+| **Concurrent Over-Refund / Double Refund** | `RefundService.initiateAdminDisputeRefund` acquires PostgreSQL `SELECT ... FOR UPDATE` on `Payment`, rejects non-integer/non-positive `amountPaise` (`VALIDATION`), rejects `requestedAmount > remainingPaise`, rejects post-release (`ESCROW_ALREADY_RELEASED`), and relies on DB `CHECK` constraint `chk_payment_refunded_bounds`. | [refund.service.ts](file:///d:/farmer-connect-main/server/src/modules/settlements/refund.service.ts), [settlements.routes.ts](file:///d:/farmer-connect-main/server/src/modules/settlements/settlements.routes.ts) |
+| **Cross-Tenant IDOR (Invoices, Payouts, Settlements)** | `/api/invoices/:id` & `/download` check `ADMIN` or order buyer/supplier/recipient/FPO; `/api/payouts/mine` enforces `FARMER`/`FPO`/`ADMIN` and scopes to `farmerId`/`fpoId`; all `/api/admin/*` endpoints strictly require `ADMIN`. | [settlements.routes.ts](file:///d:/farmer-connect-main/server/src/modules/settlements/settlements.routes.ts), [invoice.service.ts](file:///d:/farmer-connect-main/server/src/modules/settlements/invoice.service.ts) |
+| **Live-Mode Simulation Bypass** | `POST /api/payments/:id/simulate` rejects requests with `403` whenever `NODE_ENV === 'production'` OR `(PAYMENT_PROVIDER === 'razorpay' && RAZORPAY_MODE === 'live')`. | [payments.routes.ts](file:///d:/farmer-connect-main/server/src/modules/payments/payments.routes.ts) |
+| **CSV Formula Injection & Invoice XSS** | Settlement CSV export neutralizes leading `= + - @ \t \r` via `csvSafeCell`; HTML invoices escape all user/supplier fields via `escapeHtml`. | [payout.service.ts](file:///d:/farmer-connect-main/server/src/modules/settlements/payout.service.ts), [invoice.service.ts](file:///d:/farmer-connect-main/server/src/modules/settlements/invoice.service.ts) |
+| **Secret Exposure in Logs / Sentry** | Pino redacts `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `x-razorpay-signature`, `providerSignature`, `signature`, `bankAccountLast4`; Sentry `beforeSend` deletes `x-razorpay-signature` and auth headers. | [logger.ts](file:///d:/farmer-connect-main/server/src/config/logger.ts), [sentry.ts](file:///d:/farmer-connect-main/server/src/config/sentry.ts) |
+
+---
+
+## Hardening Fixes Applied During Audit
+1. Restricted `POST /api/webhooks/razorpay` strictly to `Buffer.isBuffer(req.body)` (`application/json`), rejecting non-JSON content types cleanly with `400`.
+2. Replaced `Math.trunc` coercion on admin refund amounts with strict integer validation (`!Number.isInteger(input.amountPaise)` -> `400`), preventing fractional-paisa truncation bugs.
+3. Blocked partial dispute refunds after `ESCROW_RELEASED` (`409 ESCROW_ALREADY_RELEASED`) so settled `FarmerPayout` and `ESCROW_RELEASED` ledger records remain invariant-locked.

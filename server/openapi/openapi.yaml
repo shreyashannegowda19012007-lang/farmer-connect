@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.3.0
+  version: 1.4.0
   description: |
-    Farmer Connect supply-chain and highway route-pickup coordination API (Phase 3 Traveller Experience & Booking on PostgreSQL + PostGIS + Redis foundation).
-    Payments, Escrow Ledger, Matching, KYC Sandbox checks, Directions simulation, and AI insights remain simulated/sandbox modules until live production credentials are configured.
+    Farmer Connect supply-chain, highway route-pickup, and payments/escrow/settlements API (Phase 4 on PostgreSQL + PostGIS + Redis foundation).
+    When `PAYMENT_PROVIDER=mock` or `RAZORPAY_MODE=test`, payments run in Simulation / Test Mode; live funds require explicit `PAYMENT_PROVIDER=razorpay` + `RAZORPAY_MODE=live` credentials.
 servers:
   - url: http://localhost:3001
     description: Local Development Server
@@ -42,6 +42,24 @@ components:
     PaymentStatus:
       type: string
       enum: [PENDING, AUTHORIZED, CAPTURED, FAILED, REFUNDED, CANCELLED]
+    PayoutStatus:
+      type: string
+      enum: [SCHEDULED, PROCESSING, TRANSFERRED, FAILED, REVERSED, ON_HOLD]
+    RefundStatus:
+      type: string
+      enum: [INITIATED, PROCESSING, PROCESSED, FAILED]
+    RefundReason:
+      type: string
+      enum: [TRAVELLER_FREE_CANCEL, TRAVELLER_LATE_CANCEL, BUYER_CANCEL, FARMER_CANCEL, NO_SHOW, DISPUTE_RESOLUTION, ADMIN_OVERRIDE]
+    SettlementBatchStatus:
+      type: string
+      enum: [OPEN, PROCESSING, COMPLETED, PARTIAL_FAILURE]
+    ReconciliationStatus:
+      type: string
+      enum: [MATCHED, DISCREPANCY_FOUND, FAILED]
+    WebhookStatus:
+      type: string
+      enum: [RECEIVED, PROCESSED, IGNORED, FAILED]
     EscrowEntryType:
       type: string
       enum: [ESCROW_LOCKED, ESCROW_RELEASED, ESCROW_CANCELLED]
@@ -102,6 +120,17 @@ components:
         - HANDOVER_OTP_GENERATED
         - HANDOVER_CONFIRMED
         - ORDER_NO_SHOW
+        - WEBHOOK_RECEIVED
+        - WEBHOOK_SIGNATURE_INVALID
+        - PAYOUT_SCHEDULED
+        - PAYOUT_TRANSFERRED
+        - PAYOUT_FAILED
+        - REFUND_INITIATED
+        - REFUND_PROCESSED
+        - INVOICE_GENERATED
+        - SETTLEMENT_GENERATED
+        - RECONCILIATION_RUN
+        - RECONCILIATION_DISCREPANCY
     ErrorResponse:
       type: object
       required: [success, message]
@@ -1310,4 +1339,155 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         '200': { description: Expired reservations swept }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/payments/config:
+    get:
+      summary: Public non-secret payment gateway mode and fee/GST rates disclosure
+      tags: [Payments]
+      responses:
+        '200': { description: Public payment mode config }
+  /api/payments/{id}/verify:
+    post:
+      summary: Verify Razorpay Checkout HMAC-SHA256 signature and capture payment
+      tags: [Payments]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [providerPaymentId, signature]
+              properties:
+                providerOrderId: { type: string }
+                providerPaymentId: { type: string }
+                signature: { type: string }
+      responses:
+        '200': { description: Payment verified and captured }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/webhooks/razorpay:
+    post:
+      summary: Tamper-proof Razorpay webhook ingestion with raw-body HMAC-SHA256 verification and replay protection
+      tags: [Webhooks, Payments]
+      responses:
+        '200': { description: Webhook processed or deduplicated idempotently }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/payouts/mine:
+    get:
+      summary: List scheduled and transferred farmer/FPO payouts with commission and GST breakdown
+      tags: [Payouts, Settlements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Payouts list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/invoices/mine:
+    get:
+      summary: List GST invoices, buyer receipts, and credit notes visible to authenticated user
+      tags: [Invoices, Settlements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: GST invoices list }
+  /api/invoices/{id}:
+    get:
+      summary: Fetch single GST invoice (strict participant or ADMIN RBAC)
+      tags: [Invoices, Settlements]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: GST invoice JSON }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/invoices/{id}/download:
+    get:
+      summary: Download printable HTML GST tax invoice / receipt with Simulation/Test-Mode watermark
+      tags: [Invoices, Settlements]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Printable HTML tax invoice document }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/orders/{id}/refund:
+    post:
+      summary: Initiate full or partial dispute/override refund with strict remaining-balance lock (ADMIN only)
+      tags: [Admin, Refunds]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notes, idempotencyKey]
+              properties:
+                amountPaise: { type: integer, minimum: 1 }
+                reason: { $ref: '#/components/schemas/RefundReason' }
+                notes: { type: string }
+                idempotencyKey: { type: string }
+      responses:
+        '201': { description: Refund processed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/admin/payouts:
+    get:
+      summary: List all farmer payouts filterable by PayoutStatus (ADMIN only)
+      tags: [Admin, Payouts]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: status, schema: { $ref: '#/components/schemas/PayoutStatus' } }
+      responses:
+        '200': { description: Farmer payouts list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/payouts/{id}/retry:
+    post:
+      summary: Retry or manually trigger a scheduled/failed farmer Route payout transfer (ADMIN only)
+      tags: [Admin, Payouts]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payout transfer processed }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/admin/settlements/generate:
+    post:
+      summary: Group unbatched payouts into a sequential SettlementBatch (ADMIN only)
+      tags: [Admin, Settlements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Settlement batch created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/settlements:
+    get:
+      summary: List generated SettlementBatch records (ADMIN only)
+      tags: [Admin, Settlements]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Settlement batches list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/settlements/{id}/export:
+    get:
+      summary: Export a SettlementBatch as formula-safe CSV or JSON (ADMIN only)
+      tags: [Admin, Settlements]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: query, name: format, schema: { type: string, enum: [csv, json] } }
+      responses:
+        '200': { description: Settlement batch CSV/JSON download }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/reconciliation/runs:
+    get:
+      summary: List recent paise-exact daily ReconciliationRun audit records (ADMIN only)
+      tags: [Admin, Reconciliation]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Recent reconciliation runs }
         '403': { $ref: '#/components/responses/Forbidden' }

@@ -4,9 +4,15 @@ import { authenticate, authorize } from '../../infra/middleware/auth';
 import { prisma } from '../../infra/prisma';
 import { ENV } from '../../config/env';
 import { paymentService } from './payments.service';
+import { getPublicPaymentConfig } from './providers/paymentProviderFactory';
 import { isNonEmptyString, isValidUUID } from '../../utils/validation';
 
 const router = Router();
+
+// Public non-secret payment gateway mode & commission/tax disclosure config
+router.get('/config', (_req, res) => {
+  res.json({ success: true, data: getPublicPaymentConfig() });
+});
 
 router.post('/', authenticate, authorize(['BUYER', 'TRAVELLER']), async (req, res) => {
   try {
@@ -53,6 +59,7 @@ router.get('/', authenticate, async (req, res) => {
           },
         },
         buyer: { select: { id: true, name: true, email: true } },
+        refunds: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -71,7 +78,10 @@ router.get('/:id', authenticate, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid payment ID format' });
     }
 
-    const payment = await prisma.payment.findUnique({ where: { id: paymentId }, include: { order: true } });
+    const payment = await prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: { order: true, refunds: true },
+    });
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
 
     if (payment.buyerId !== req.user!.id && payment.order.supplierId !== req.user!.id && req.user!.role !== Role.ADMIN) {
@@ -85,10 +95,55 @@ router.get('/:id', authenticate, async (req, res) => {
   }
 });
 
+// Razorpay / Checkout HMAC signature verification endpoint
+router.post('/:id/verify', authenticate, async (req, res) => {
+  try {
+    const paymentId = req.params.id as string;
+    if (!isValidUUID(paymentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid payment ID format' });
+    }
+    const { providerOrderId, providerPaymentId, signature } = req.body ?? {};
+    if (!isNonEmptyString(providerPaymentId) || !isNonEmptyString(signature)) {
+      return res.status(400).json({ success: false, message: 'providerPaymentId and signature are required' });
+    }
+
+    const payment = await paymentService.verifyCheckoutPayment(
+      paymentId,
+      req.user!.id,
+      {
+        providerOrderId: typeof providerOrderId === 'string' ? providerOrderId : undefined,
+        providerPaymentId,
+        signature,
+      },
+      req
+    );
+    res.json({ success: true, message: 'Payment verified and captured', data: { payment } });
+  } catch (error: any) {
+    if (error.message === 'PAYMENT_NOT_FOUND') return res.status(404).json({ success: false, message: 'Payment not found' });
+    if (error.message === 'FORBIDDEN') return res.status(403).json({ success: false, message: 'Forbidden' });
+    if (error.message === 'ORDER_CANCELLED') return res.status(400).json({ success: false, message: 'Order was cancelled' });
+    if (error.message === 'PAYMENT_ALREADY_PROCESSED') return res.status(400).json({ success: false, message: 'Payment already finalized' });
+    if (error.message === 'PROVIDER_ORDER_MISMATCH' || error.message === 'INVALID_PAYMENT_SIGNATURE') {
+      return res.status(401).json({ success: false, message: 'Invalid checkout payment signature' });
+    }
+
+    req.log?.error({ err: error }, 'Checkout verification error');
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 router.post('/:id/simulate', authenticate, async (req, res) => {
   try {
-    if (ENV.NODE_ENV === 'production' || process.env.NODE_ENV === 'production') {
-      return res.status(403).json({ success: false, message: 'Simulation endpoint is disabled in production' });
+    const cfg = getPublicPaymentConfig();
+    if (
+      ENV.NODE_ENV === 'production' ||
+      process.env.NODE_ENV === 'production' ||
+      (cfg.provider === 'razorpay' && cfg.mode === 'LIVE')
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Simulation endpoint is disabled in production / live gateway mode',
+      });
     }
 
     const paymentId = req.params.id as string;

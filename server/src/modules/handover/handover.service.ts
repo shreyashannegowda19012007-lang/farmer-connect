@@ -6,6 +6,7 @@ import {
   OrderStatus,
   Prisma,
   ProduceStatus,
+  RefundReason,
   Role,
 } from '@prisma/client';
 import { ENV } from '../../config/env';
@@ -13,6 +14,7 @@ import { prisma } from '../../infra/prisma';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
 import { escrowService } from '../escrow/escrow.service';
+import { calculateOrderGrossPaise, calculatePolicyCancellationSplit } from '../payments/feeCalculator';
 import { isValidCoordinates, roundQuantity } from '../../utils/validation';
 
 function getHandoverKeySeed(): string {
@@ -326,7 +328,8 @@ export class HandoverService {
       throw new Error('BEFORE_PICKUP_WINDOW_END');
     }
 
-    const noShowFeePaise = Math.round(order.agreedPrice * order.agreedQuantity * 100 * 0.2);
+    const grossPaise = calculateOrderGrossPaise(order.agreedPrice, order.agreedQuantity);
+    const noShowFeePaise = calculatePolicyCancellationSplit(grossPaise, 'NO_SHOW').cancellationFeePaise;
 
     const updated = await prisma.$transaction(async tx => {
       const updatedOrder = await tx.order.update({
@@ -365,7 +368,12 @@ export class HandoverService {
         });
       }
 
-      await escrowService.cancelOrderEscrowInTx(tx, orderId);
+      await escrowService.cancelOrderEscrowInTx(tx, orderId, {
+        reason: RefundReason.NO_SHOW,
+        cancellationFeePaise: noShowFeePaise,
+        actorId,
+        notes: input.reason?.trim() || 'No-show policy deduction applied',
+      });
 
       await tx.orderEvent.create({
         data: {
