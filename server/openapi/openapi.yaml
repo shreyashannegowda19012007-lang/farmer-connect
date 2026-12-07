@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.1.0
+  version: 1.2.0
   description: |
-    Farmer Connect supply-chain coordination API (Phase 1 Platform Hardening & PostgreSQL + PostGIS foundation).
-    Payments, Escrow Ledger, Matching, and AI insights remain simulated prototype modules in Phase 1.
+    Farmer Connect supply-chain coordination API (Phase 2 Supply Side on PostgreSQL + PostGIS foundation).
+    Payments, Escrow Ledger, Matching, KYC Sandbox checks, and AI insights remain simulated/sandbox modules until live production credentials are configured.
 servers:
   - url: http://localhost:3001
     description: Local Development Server
@@ -36,6 +36,18 @@ components:
     VerificationStatus:
       type: string
       enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED]
+    ProduceUnit:
+      type: string
+      enum: [KG, GRAM, QUINTAL, TONNE, CRATE, BUNCH, PIECE, DOZEN]
+    ListingTier:
+      type: string
+      enum: [RETAIL_SMALL, BULK_WHOLESALE, BOTH]
+    KycDocumentType:
+      type: string
+      enum: [AADHAAR_FRONT, AADHAAR_BACK, PAN_CARD, BANK_PASSBOOK, FARM_PROOF, SELFIE]
+    KycDocumentStatus:
+      type: string
+      enum: [UPLOADED, VERIFIED, REJECTED]
     AuditAction:
       type: string
       enum:
@@ -57,6 +69,16 @@ components:
         - ESCROW_LOCKED
         - ESCROW_RELEASED
         - ESCROW_CANCELLED
+        - FARM_CREATED
+        - FARM_UPDATED
+        - KYC_DOCUMENT_UPLOADED
+        - KYC_DOCUMENT_VIEWED
+        - KYC_SUBMITTED
+        - KYC_APPROVED
+        - KYC_REJECTED
+        - FPO_MEMBER_ADDED
+        - FPO_MEMBER_REMOVED
+        - MEDIA_UPLOADED
     ErrorResponse:
       type: object
       required: [success, message]
@@ -121,8 +143,65 @@ components:
           type: string
         expectedPrice:
           type: number
+        unit:
+          $ref: '#/components/schemas/ProduceUnit'
+        listingTier:
+          $ref: '#/components/schemas/ListingTier'
+        minOrderQty:
+          type: number
+        maxOrderQty:
+          type: [number, 'null']
+        pickupPointName:
+          type: [string, 'null']
+        managedByFpoId:
+          type: [string, 'null']
         status:
           $ref: '#/components/schemas/ProduceStatus'
+    ProducePhoto:
+      type: object
+      required: [id, produceId, storageKey, publicUrl, sortOrder, isPrimary]
+      properties:
+        id: { type: string, format: uuid }
+        produceId: { type: string, format: uuid }
+        storageKey: { type: string }
+        publicUrl: { type: string }
+        thumbnailUrl: { type: [string, 'null'] }
+        sortOrder: { type: integer }
+        isPrimary: { type: boolean }
+    FarmerProfile:
+      type: object
+      required: [id, userId, displayName, preferredLanguage, village, district, state, pincode]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        preferredLanguage: { type: string, enum: [en, hi, kn] }
+        village: { type: string }
+        district: { type: string }
+        state: { type: string }
+        pincode: { type: string }
+        upiId: { type: [string, 'null'] }
+        bankAccountLast4: { type: [string, 'null'] }
+        ifscCode: { type: [string, 'null'] }
+    KycDocument:
+      type: object
+      required: [id, docType, mimeType, fileSizeBytes, status]
+      properties:
+        id: { type: string, format: uuid }
+        docType: { $ref: '#/components/schemas/KycDocumentType' }
+        mimeType: { type: string }
+        fileSizeBytes: { type: integer }
+        status: { $ref: '#/components/schemas/KycDocumentStatus' }
+    FpoMembership:
+      type: object
+      required: [id, fpoUserId, farmerUserId, status, canManageListings, canReceivePayouts]
+      properties:
+        id: { type: string, format: uuid }
+        fpoUserId: { type: string, format: uuid }
+        farmerUserId: { type: string, format: uuid }
+        status: { type: string }
+        canManageListings: { type: boolean }
+        canReceivePayouts: { type: boolean }
     Requirement:
       type: object
       required: [id, buyerId, crop, quantity, qualityGrade, deliveryLocation, status]
@@ -291,6 +370,15 @@ paths:
                 phone: { type: string }
                 latitude: { type: number }
                 longitude: { type: number }
+                unit: { $ref: '#/components/schemas/ProduceUnit' }
+                listingTier: { $ref: '#/components/schemas/ListingTier' }
+                minOrderQty: { type: number }
+                maxOrderQty: { type: number }
+                pickupPointName: { type: string }
+                pickupInstructions: { type: string }
+                pickupLat: { type: number }
+                pickupLng: { type: number }
+                forFarmerUserId: { type: string, format: uuid }
       responses:
         '201': { description: Registered successfully }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -418,6 +506,10 @@ paths:
         - { in: query, name: minQuantity, schema: { type: number } }
         - { in: query, name: maxPrice, schema: { type: number } }
         - { in: query, name: harvestDate, schema: { type: string, format: date } }
+        - { in: query, name: listingTier, schema: { $ref: '#/components/schemas/ListingTier' } }
+        - { in: query, name: unit, schema: { $ref: '#/components/schemas/ProduceUnit' } }
+        - { in: query, name: verifiedOnly, schema: { type: boolean } }
+        - { in: query, name: availableNow, schema: { type: boolean } }
       responses:
         '200': { description: Filtered available produce list }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -442,6 +534,15 @@ paths:
                 expectedPrice: { type: number }
                 latitude: { type: number }
                 longitude: { type: number }
+                unit: { $ref: '#/components/schemas/ProduceUnit' }
+                listingTier: { $ref: '#/components/schemas/ListingTier' }
+                minOrderQty: { type: number }
+                maxOrderQty: { type: number }
+                pickupPointName: { type: string }
+                pickupInstructions: { type: string }
+                pickupLat: { type: number }
+                pickupLng: { type: number }
+                forFarmerUserId: { type: string, format: uuid }
       responses:
         '201': { description: Created }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -465,6 +566,10 @@ paths:
         - { in: query, name: radiusKm, schema: { type: number, default: 50 } }
         - { in: query, name: crop, schema: { type: string } }
         - { in: query, name: grade, schema: { type: string } }
+        - { in: query, name: listingTier, schema: { $ref: '#/components/schemas/ListingTier' } }
+        - { in: query, name: unit, schema: { $ref: '#/components/schemas/ProduceUnit' } }
+        - { in: query, name: verifiedOnly, schema: { type: boolean } }
+        - { in: query, name: availableNow, schema: { type: boolean } }
       responses:
         '200': { description: Distance-sorted nearby produce }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -767,3 +872,184 @@ paths:
       responses:
         '200': { description: Reconciliation job completed }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/farmers/me/onboarding:
+    get:
+      summary: Get farmer onboarding checklist completeness and verification state
+      tags: [Farmers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Farmer onboarding state }
+  /api/farmers/me/profile:
+    put:
+      summary: Upsert farmer profile, preferred language (en/hi/kn), and masked payout details
+      tags: [Farmers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Profile updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/farmers/me/farms:
+    post:
+      summary: Map a farm plot with PostGIS coordinates
+      tags: [Farmers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Farm plot created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/farmers/me/farms/{id}:
+    patch:
+      summary: Update farm plot details and coordinates
+      tags: [Farmers]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Farm updated }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/farmers/me/kyc/documents:
+    post:
+      summary: Upload private KYC document (PNG, JPEG, WebP, or PDF up to 5 MB)
+      tags: [Farmers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: KYC document stored in private bucket }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/farmers/me/kyc/submit:
+    post:
+      summary: Submit farmer KYC application for Admin approval (SANDBOX checks)
+      tags: [Farmers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: KYC submitted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/admin/kyc/queue:
+    get:
+      summary: List farmer KYC applications filtered by VerificationStatus (ADMIN only)
+      tags: [Admin, KYC]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: status, schema: { $ref: '#/components/schemas/VerificationStatus' } }
+        - { in: query, name: page, schema: { type: integer, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: KYC queue list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/kyc/{farmerId}/documents/{docId}/url:
+    get:
+      summary: Issue short-lived signed URL (5m TTL) for private KYC inspection and log KYC_DOCUMENT_VIEWED
+      tags: [Admin, KYC]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: farmerId, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: docId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Signed private URL with TTL }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/admin/kyc/{farmerId}/approve:
+    post:
+      summary: Approve farmer KYC and set VERIFIED badge (ADMIN only)
+      tags: [Admin, KYC]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: farmerId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Approved }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/kyc/{farmerId}/reject:
+    post:
+      summary: Reject farmer KYC with actionable reason (ADMIN only)
+      tags: [Admin, KYC]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: farmerId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Rejected }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/fpo/members:
+    get:
+      summary: List member farmers in authenticated FPO sub-account
+      tags: [FPO]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Member farmers }
+    post:
+      summary: Onboard or link a farmer member to authenticated FPO
+      tags: [FPO]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Member added }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/fpo/members/{farmerId}:
+    patch:
+      summary: Update FPO member permissions or status
+      tags: [FPO]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: farmerId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Remove member farmer from FPO
+      tags: [FPO]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: farmerId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Removed }
+  /api/fpo/orders:
+    get:
+      summary: List aggregated orders across FPO and member farmers
+      tags: [FPO]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Aggregated orders }
+  /api/fpo/earnings:
+    get:
+      summary: Simulated FPO-wide earnings and escrow summary
+      tags: [FPO]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Simulated earnings summary }
+  /api/media/produce/{produceId}/photos:
+    post:
+      summary: Upload WebP-resized produce photo (max 5 photos per listing)
+      tags: [Media]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: produceId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Uploaded produce photo }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/media/produce/{produceId}/photos/{photoId}:
+    delete:
+      summary: Delete a produce photo
+      tags: [Media]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: produceId, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: photoId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/media/private/{token}:
+    get:
+      summary: Stream private KYC document from HMAC/JWT time-limited signed URL
+      tags: [Media, KYC]
+      parameters:
+        - { in: path, name: token, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Binary private document stream (Cache-Control no-store) }
+        '401': { $ref: '#/components/responses/Unauthorized' }

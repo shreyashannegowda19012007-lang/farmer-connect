@@ -3,10 +3,12 @@ import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-
 import {
   BarChart3, Box, Check, ClipboardList, Leaf,
   LineChart, LogOut, Menu, ScanLine, ShoppingCart,
-  Sprout, Users, X, AlertCircle, ShieldCheck
+  Sprout, Users, X, AlertCircle, ShieldCheck, UserCheck
 } from 'lucide-react';
-import { apiFetch, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
-import { User, Role, Produce, Requirement, Order, EscrowEntry, MatchItem } from './types';
+import { apiFetch, apiUpload, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
+import { useI18n } from './i18n/I18nContext';
+import { LANG_LABELS, SupportedLang } from './i18n/translations';
+import { User, Role, Produce, Requirement, Order, EscrowEntry, MatchItem, ProduceUnit, ListingTier } from './types';
 
 import { Landing } from './components/Landing';
 import { Auth } from './components/Auth';
@@ -24,67 +26,74 @@ import { EscrowLedgerView } from './components/views/EscrowLedgerView';
 import { ForecastView } from './components/views/ForecastView';
 import { PriceView } from './components/views/PriceView';
 import { QualityView } from './components/views/QualityView';
+import { OnboardingView } from './components/views/OnboardingView';
+import { AdminKycView } from './components/views/AdminKycView';
+import { FpoMembersView } from './components/views/FpoMembersView';
 
 interface NavItem {
+  key: string;
   label: string;
   path: string;
 }
 
 const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   FARMER: [
-    { label: 'Dashboard', path: '/dashboard' },
-    { label: 'My Produce', path: '/produce' },
-    { label: 'Market Demand (Matches)', path: '/matches' },
-    { label: 'Orders & Tracking', path: '/orders' },
-    { label: 'AI Forecast', path: '/forecast' },
-    { label: 'Price Intelligence', path: '/price' },
-    { label: 'Quality Check', path: '/quality' },
+    { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
+    { key: 'nav.onboarding', label: 'Verification & KYC', path: '/onboarding' },
+    { key: 'nav.myProduce', label: 'My Produce', path: '/produce' },
+    { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
+    { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
+    { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
+    { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
   ],
   FPO: [
-    { label: 'Dashboard', path: '/dashboard' },
-    { label: 'My Produce', path: '/produce' },
-    { label: 'Market Demand (Matches)', path: '/matches' },
-    { label: 'Orders & Tracking', path: '/orders' },
-    { label: 'AI Forecast', path: '/forecast' },
-    { label: 'Price Intelligence', path: '/price' },
-    { label: 'Quality Check', path: '/quality' },
+    { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
+    { key: 'nav.onboarding', label: 'Verification & KYC', path: '/onboarding' },
+    { key: 'nav.fpoMembers', label: 'FPO Members & Payouts', path: '/fpo/members' },
+    { key: 'nav.myProduce', label: 'My Produce', path: '/produce' },
+    { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
+    { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
+    { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
+    { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
   ],
   BUYER: [
-    { label: 'Dashboard', path: '/dashboard' },
-    { label: 'Find Produce', path: '/find-produce' },
-    { label: 'Requirements & Matches', path: '/matches' },
-    { label: 'Orders & Tracking', path: '/orders' },
-    { label: 'Price Intelligence', path: '/price' },
+    { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
+    { key: 'nav.findProduce', label: 'Find Produce', path: '/find-produce' },
+    { key: 'nav.reqMatches', label: 'Requirements & Matches', path: '/matches' },
+    { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
   ],
   ADMIN: [
-    { label: 'Dashboard', path: '/dashboard' },
-    { label: 'All Orders', path: '/orders' },
-    { label: 'Matches', path: '/matches' },
-    { label: 'Escrow Ledger', path: '/escrow' },
-    { label: 'Demand & Forecast', path: '/forecast' },
-    { label: 'Price Intelligence', path: '/price' },
-    { label: 'Quality Check', path: '/quality' },
+    { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
+    { key: 'nav.allOrders', label: 'All Orders', path: '/orders' },
+    { key: 'nav.adminMatches', label: 'Matches', path: '/matches' },
+    { key: 'nav.escrow', label: 'Escrow Ledger', path: '/escrow' },
+    { key: 'nav.adminKyc', label: 'Farmer KYC Queue', path: '/admin/kyc' },
+    { key: 'nav.adminForecast', label: 'Demand & Forecast', path: '/forecast' },
+    { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
+    { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
   ],
   TRAVELLER: [
-    { label: 'Dashboard', path: '/dashboard' },
-    { label: 'Orders & Tracking', path: '/orders' },
+    { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
+    { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
   ],
 };
 
 const icons: Record<string, typeof Box> = {
-  Dashboard: BarChart3,
-  'My Produce': Sprout,
-  'Find Produce': ShoppingCart,
-  'Requirements & Matches': Users,
-  Matches: Users,
-  'Market Demand (Matches)': Users,
-  'Orders & Tracking': ClipboardList,
-  'All Orders': ClipboardList,
-  'Escrow Ledger': ShieldCheck,
-  'AI Forecast': LineChart,
-  'Demand & Forecast': LineChart,
-  'Quality Check': ScanLine,
-  'Price Intelligence': LineChart,
+  '/dashboard': BarChart3,
+  '/onboarding': UserCheck,
+  '/fpo/members': Users,
+  '/produce': Sprout,
+  '/find-produce': ShoppingCart,
+  '/matches': Users,
+  '/orders': ClipboardList,
+  '/escrow': ShieldCheck,
+  '/admin/kyc': ShieldCheck,
+  '/forecast': LineChart,
+  '/quality': ScanLine,
+  '/price': LineChart,
 };
 
 function RoleRoute({
@@ -105,21 +114,24 @@ function RoleRoute({
 function DashboardShell({
   user,
   logout,
+  onUserUpdated,
 }: {
   user: User;
   logout: () => void;
+  onUserUpdated: (u: User) => void;
 }) {
   const role: Role = user.role;
   const navigate = useNavigate();
   const location = useLocation();
+  const { lang, setLang, t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const navItems = NAV_BY_ROLE[role] || NAV_BY_ROLE.FARMER;
   const activeNav = navItems.find(item => item.path === location.pathname);
   const title =
     !activeNav || activeNav.path === '/dashboard'
-      ? `${role} Dashboard`
-      : activeNav.label;
+      ? `${role} ${t('nav.dashboard')}`
+      : t(activeNav.key, activeNav.label);
 
   // Global UI State
   const [loading, setLoading] = useState(false);
@@ -167,6 +179,10 @@ function DashboardShell({
         if (filters.minQuantity.trim()) params.set('minQuantity', filters.minQuantity.trim());
         if (filters.maxPrice.trim()) params.set('maxPrice', filters.maxPrice.trim());
         if (filters.harvestDate) params.set('harvestDate', filters.harvestDate);
+        if (filters.listingTier && filters.listingTier !== 'ALL') params.set('listingTier', filters.listingTier);
+        if (filters.unit && filters.unit !== 'ALL') params.set('unit', filters.unit);
+        if (filters.verifiedOnly) params.set('verifiedOnly', 'true');
+        if (filters.availableNow) params.set('availableNow', 'true');
       }
       const qs = params.toString();
       const res = await apiFetch(qs ? `/produce?${qs}` : '/produce');
@@ -246,23 +262,49 @@ function DashboardShell({
   };
 
   // Handlers
-  const handleProduceSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handleProduceSubmit = async (e: React.FormEvent<HTMLFormElement>, initialPhotoFiles?: File[]) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
     const fd = new FormData(e.currentTarget);
+    const minOrderRaw = String(fd.get('minOrderQty') || '').trim();
+    const maxOrderRaw = String(fd.get('maxOrderQty') || '').trim();
+    const availFromRaw = String(fd.get('availableFrom') || '').trim();
+    const availUntilRaw = String(fd.get('availableUntil') || '').trim();
+    const pickupPointRaw = String(fd.get('pickupPointName') || '').trim();
+    const pickupInstRaw = String(fd.get('pickupInstructions') || '').trim();
+    const forFarmerRaw = String(fd.get('forFarmerUserId') || '').trim();
+
     const body = {
       crop: String(fd.get('crop') || ''),
       quantity: Number(fd.get('qty')),
       harvestDate: String(fd.get('harvest') || ''),
       location: String(fd.get('loc') || ''),
       qualityGrade: String(fd.get('qual') || ''),
-      expectedPrice: Number(fd.get('price'))
+      expectedPrice: Number(fd.get('price')),
+      unit: (String(fd.get('unit') || 'KG') as ProduceUnit),
+      listingTier: (String(fd.get('listingTier') || 'BOTH') as ListingTier),
+      minOrderQty: minOrderRaw ? Number(minOrderRaw) : 1,
+      maxOrderQty: maxOrderRaw ? Number(maxOrderRaw) : undefined,
+      availableFrom: availFromRaw || undefined,
+      availableUntil: availUntilRaw || undefined,
+      pickupPointName: pickupPointRaw || undefined,
+      pickupInstructions: pickupInstRaw || undefined,
+      forFarmerUserId: forFarmerRaw || undefined,
     };
     const formEl = e.currentTarget;
     try {
       setLoading(true);
-      await apiFetch('/produce', { method: 'POST', data: body });
+      const created = await apiFetch('/produce', { method: 'POST', data: body });
+      const createdId: string | undefined = created?.data?.produce?.id;
+      if (createdId && initialPhotoFiles && initialPhotoFiles.length > 0) {
+        for (let i = 0; i < Math.min(5, initialPhotoFiles.length); i++) {
+          const photoFd = new FormData();
+          photoFd.append('file', initialPhotoFiles[i]);
+          photoFd.append('isPrimary', i === 0 ? 'true' : 'false');
+          await apiUpload(`/media/produce/${createdId}/photos`, photoFd, 'POST');
+        }
+      }
       formEl.reset();
       setSuccessMsg('Produce listing added successfully!');
       await Promise.all([fetchProduceMine(), fetchMatches()]);
@@ -275,7 +317,17 @@ function DashboardShell({
 
   const handleUpdateProduce = async (
     id: string,
-    data: { quantity: number; expectedPrice: number; status: Produce['status'] }
+    data: {
+      quantity: number;
+      expectedPrice: number;
+      status: Produce['status'];
+      unit?: ProduceUnit;
+      listingTier?: ListingTier;
+      minOrderQty?: number;
+      maxOrderQty?: number | null;
+      pickupPointName?: string | null;
+      pickupInstructions?: string | null;
+    }
   ) => {
     setErrorMsg('');
     setSuccessMsg('');
@@ -419,12 +471,14 @@ function DashboardShell({
   const dashboardElement = (
     <DashboardView
       role={role}
+      verificationStatus={user.verificationStatus}
       myProduce={myProduce}
       allProduce={allProduce}
       myReqs={myReqs}
       matches={matches}
       orders={orders}
       escrowEntries={escrowEntries}
+      onOpenOnboarding={() => navigateTo('/onboarding')}
     />
   );
 
@@ -444,7 +498,7 @@ function DashboardShell({
 
         <nav aria-label="Main navigation">
           {navItems.map(item => {
-            const Icon = icons[item.label] || Box;
+            const Icon = icons[item.path] || Box;
             const isActive = location.pathname === item.path;
             return (
               <button
@@ -454,7 +508,7 @@ function DashboardShell({
                 onClick={() => navigateTo(item.path)}
               >
                 <Icon size={17} />
-                <span>{item.label}</span>
+                <span>{t(item.key, item.label)}</span>
               </button>
             );
           })}
@@ -474,17 +528,43 @@ function DashboardShell({
               <h1>{title}</h1>
               <span className="muted">
                 {user.name} ({user.email || user.phone || 'Verified'}) · <span className="badge green" style={{ fontSize: 10 }}>{user.role}</span>
+                {user.verificationStatus && (user.role === 'FARMER' || user.role === 'FPO') && (
+                  <>
+                    {' '}·{' '}
+                    <span className={`badge ${user.verificationStatus === 'VERIFIED' ? 'green' : user.verificationStatus === 'REJECTED' ? 'red' : 'orange'}`} style={{ fontSize: 10 }}>
+                      {user.verificationStatus}
+                    </span>
+                  </>
+                )}
               </span>
             </div>
           </div>
-          <div className="topright">
+          <div className="topright" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <select
+              aria-label="Language"
+              value={lang}
+              onChange={e => setLang(e.target.value as SupportedLang)}
+              style={{
+                padding: '6px 8px',
+                borderRadius: 8,
+                border: '1px solid #d5dfd7',
+                fontSize: 12,
+                background: '#fff',
+              }}
+            >
+              {(Object.keys(LANG_LABELS) as SupportedLang[]).map(code => (
+                <option key={code} value={code}>
+                  {LANG_LABELS[code]}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={logout}
               className="btn light"
               style={{ padding: '6px 12px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}
             >
-              <LogOut size={14} /> Logout
+              <LogOut size={14} /> {t('common.logout')}
             </button>
           </div>
         </header>
@@ -514,6 +594,30 @@ function DashboardShell({
         <Routes>
           <Route path="/dashboard" element={dashboardElement} />
           <Route
+            path="/onboarding"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO']}>
+                <OnboardingView user={user} onUserUpdated={onUserUpdated} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/fpo/members"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FPO']}>
+                <FpoMembersView onMembersChanged={() => { fetchProduceMine(); fetchOrders(); }} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/admin/kyc"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <AdminKycView />
+              </RoleRoute>
+            }
+          />
+          <Route
             path="/produce"
             element={
               <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO']}>
@@ -524,6 +628,11 @@ function DashboardShell({
                   onSubmit={handleProduceSubmit}
                   onEdit={p => setEditingProduce(p)}
                   onDelete={handleDeleteProduce}
+                  onRefreshProduce={() => {
+                    fetchProduceMine();
+                    fetchMatches();
+                  }}
+                  onOpenOnboarding={() => navigateTo('/onboarding')}
                 />
               </RoleRoute>
             }
@@ -749,7 +858,7 @@ export default function App() {
         path="/*"
         element={
           user ? (
-            <DashboardShell user={user} logout={handleLogout} />
+            <DashboardShell user={user} logout={handleLogout} onUserUpdated={setUser} />
           ) : (
             <Navigate to="/login" replace />
           )

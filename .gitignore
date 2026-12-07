@@ -58,3 +58,7 @@ pnpm-debug.log*
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+
+# Uploaded local media & KYC sandbox files
+uploads
+server/uploads

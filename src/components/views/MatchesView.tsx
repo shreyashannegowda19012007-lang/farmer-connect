@@ -146,6 +146,9 @@ export function MatchesView({
                   <option value="Potato">Potato</option>
                   <option value="Carrot">Carrot</option>
                   <option value="Cabbage">Cabbage</option>
+                  <option value="Banana">Banana</option>
+                  <option value="Paddy">Paddy</option>
+                  <option value="Ragi">Ragi</option>
                 </select>
               </div>
               <div className="field">

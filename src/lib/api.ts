@@ -151,3 +151,55 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
 
   return data;
 }
+
+export async function apiUpload<T = any>(
+  endpoint: string,
+  formData: FormData,
+  method: 'POST' | 'PUT' | 'PATCH' = 'POST'
+): Promise<T> {
+  const url = `${API_BASE_URL}${endpoint}`;
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  let response = await fetch(url, {
+    method,
+    credentials: 'include',
+    headers,
+    body: formData,
+  });
+
+  if (response.status === 401 && token) {
+    const refreshedAccess = await performSilentRefresh();
+    if (refreshedAccess) {
+      headers['Authorization'] = `Bearer ${refreshedAccess}`;
+      response = await fetch(url, {
+        method,
+        credentials: 'include',
+        headers,
+        body: formData,
+      });
+    }
+  }
+
+  let data: any;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+
+  if (response.status === 401 && token) {
+    clearToken();
+    clearRefreshToken();
+    unauthorizedHandler?.();
+  }
+
+  if (!response.ok) {
+    throw new Error(data?.message || 'An error occurred while uploading file');
+  }
+
+  return data;
+}

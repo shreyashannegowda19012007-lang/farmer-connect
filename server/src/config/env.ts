@@ -1,9 +1,12 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+const port = process.env.PORT ? Number(process.env.PORT) : 3001;
+
 export const ENV = {
   NODE_ENV: process.env.NODE_ENV || 'development',
-  PORT: process.env.PORT ? Number(process.env.PORT) : 3001,
+  PORT: port,
+  API_PUBLIC_URL: process.env.API_PUBLIC_URL || `http://localhost:${port}`,
   DATABASE_URL: process.env.DATABASE_URL,
   DIRECT_URL: process.env.DIRECT_URL,
   REDIS_URL: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
@@ -14,6 +17,15 @@ export const ENV = {
   OTP_PROVIDER: (process.env.OTP_PROVIDER || 'mock').toLowerCase(),
   MSG91_AUTH_KEY: process.env.MSG91_AUTH_KEY || '',
   MSG91_TEMPLATE_ID: process.env.MSG91_TEMPLATE_ID || '',
+  STORAGE_PROVIDER: (process.env.STORAGE_PROVIDER || 'local').toLowerCase(),
+  AWS_REGION: process.env.AWS_REGION || 'ap-south-1',
+  S3_PUBLIC_BUCKET: process.env.S3_PUBLIC_BUCKET || '',
+  S3_PRIVATE_KYC_BUCKET: process.env.S3_PRIVATE_KYC_BUCKET || '',
+  CLOUDFRONT_DOMAIN: process.env.CLOUDFRONT_DOMAIN || '',
+  KYC_PROVIDER: (process.env.KYC_PROVIDER || 'sandbox').toLowerCase(),
+  KYC_API_KEY: process.env.KYC_API_KEY || '',
+  KYC_API_BASE_URL: process.env.KYC_API_BASE_URL || '',
+  REQUIRE_VERIFIED_FARMER_TO_PUBLISH: process.env.REQUIRE_VERIFIED_FARMER_TO_PUBLISH === 'true',
   SENTRY_DSN: process.env.SENTRY_DSN || '',
   LOG_LEVEL: process.env.LOG_LEVEL || (process.env.NODE_ENV === 'test' ? 'silent' : 'info'),
   TRUST_PROXY: process.env.TRUST_PROXY === 'true',

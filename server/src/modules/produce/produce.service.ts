@@ -1,5 +1,13 @@
 import { Request } from 'express';
-import { AuditAction, ProduceStatus, Role } from '@prisma/client';
+import {
+  AuditAction,
+  ListingTier,
+  ProduceStatus,
+  ProduceUnit,
+  Role,
+  VerificationStatus,
+} from '@prisma/client';
+import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
 import { geoService } from '../geo/geo.service';
@@ -18,17 +26,30 @@ export class ProduceService {
       orderBy: { createdAt: 'desc' },
       include: {
         supplier: {
-          select: { id: true, name: true, location: true },
+          select: { id: true, name: true, location: true, verificationStatus: true },
+        },
+        photos: {
+          orderBy: { sortOrder: 'asc' },
         },
       },
     });
     return applyProduceFilters(rawProduce, filters);
   }
 
-  async listMine(supplierId: string, filters: ProduceFilters) {
+  async listMine(userId: string, filters: ProduceFilters) {
     const rawProduce = await prisma.produce.findMany({
-      where: { supplierId },
+      where: {
+        OR: [{ supplierId: userId }, { managedByFpoId: userId }],
+      },
       orderBy: { createdAt: 'desc' },
+      include: {
+        supplier: {
+          select: { id: true, name: true, location: true, verificationStatus: true },
+        },
+        photos: {
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
     });
     return applyProduceFilters(rawProduce, filters);
   }
@@ -38,14 +59,17 @@ export class ProduceService {
       where: { id: produceId },
       include: {
         supplier: {
-          select: { id: true, name: true, location: true },
+          select: { id: true, name: true, location: true, verificationStatus: true },
+        },
+        photos: {
+          orderBy: { sortOrder: 'asc' },
         },
       },
     });
   }
 
   async create(
-    supplierId: string,
+    actorId: string,
     actorRole: Role,
     input: {
       crop: string;
@@ -57,43 +81,111 @@ export class ProduceService {
       latitude?: number;
       longitude?: number;
       farmId?: string;
+      forFarmerUserId?: string;
+      unit: ProduceUnit;
+      listingTier: ListingTier;
+      minOrderQty: number;
+      maxOrderQty: number | null;
+      availableFrom: Date | null;
+      availableUntil: Date | null;
+      pickupPointName: string | null;
+      pickupInstructions: string | null;
+      pickupLat?: number;
+      pickupLng?: number;
+      status?: ProduceStatus;
     },
     req?: Request
   ) {
+    let targetSupplierId = actorId;
+    let managedByFpoId: string | null = null;
+
+    if (input.forFarmerUserId && input.forFarmerUserId !== actorId) {
+      if (actorRole !== Role.FPO) {
+        throw new Error('FORBIDDEN_DELEGATION');
+      }
+      const membership = await prisma.fpoMembership.findUnique({
+        where: {
+          fpoUserId_farmerUserId: { fpoUserId: actorId, farmerUserId: input.forFarmerUserId },
+        },
+      });
+      if (!membership || membership.status !== 'ACTIVE' || !membership.canManageListings) {
+        throw new Error('FORBIDDEN_DELEGATION');
+      }
+      targetSupplierId = input.forFarmerUserId;
+      managedByFpoId = actorId;
+    }
+
     if (input.farmId) {
       const farm = await prisma.farm.findUnique({ where: { id: input.farmId } });
-      if (!farm || (farm.ownerId !== supplierId && actorRole !== 'ADMIN')) {
+      if (!farm || (farm.ownerId !== targetSupplierId && actorRole !== Role.ADMIN)) {
         throw new Error('INVALID_FARM');
+      }
+    }
+
+    let finalStatus: ProduceStatus = input.status ?? ProduceStatus.AVAILABLE;
+    if (ENV.REQUIRE_VERIFIED_FARMER_TO_PUBLISH || process.env.REQUIRE_VERIFIED_FARMER_TO_PUBLISH === 'true') {
+      const targetUser = await prisma.user.findUnique({ where: { id: targetSupplierId } });
+      if (targetUser && targetUser.verificationStatus !== VerificationStatus.VERIFIED) {
+        if (input.status === ProduceStatus.AVAILABLE) {
+          throw new Error('VERIFICATION_REQUIRED_TO_PUBLISH');
+        }
+        finalStatus = ProduceStatus.DRAFT;
       }
     }
 
     const produce = await prisma.produce.create({
       data: {
-        supplierId,
+        supplierId: targetSupplierId,
+        managedByFpoId,
         farmId: input.farmId || null,
         crop: input.crop,
         quantity: input.quantity,
+        unit: input.unit,
+        listingTier: input.listingTier,
+        minOrderQty: input.minOrderQty,
+        maxOrderQty: input.maxOrderQty,
         harvestDate: input.harvestDate,
+        availableFrom: input.availableFrom,
+        availableUntil: input.availableUntil,
         location: input.location,
         latitude: input.latitude,
         longitude: input.longitude,
+        pickupPointName: input.pickupPointName,
+        pickupInstructions: input.pickupInstructions,
+        pickupLat: input.pickupLat,
+        pickupLng: input.pickupLng,
         qualityGrade: input.qualityGrade,
         expectedPrice: input.expectedPrice,
-        status: ProduceStatus.AVAILABLE,
+        status: finalStatus,
+      },
+      include: {
+        photos: true,
+        supplier: {
+          select: { id: true, name: true, location: true, verificationStatus: true },
+        },
       },
     });
 
     if (input.latitude !== undefined && input.longitude !== undefined) {
       await geoService.syncProduceLocationGeo(produce.id, input.latitude, input.longitude);
     }
+    if (input.pickupLat !== undefined && input.pickupLng !== undefined) {
+      await geoService.syncProducePickupGeo(produce.id, input.pickupLat, input.pickupLng);
+    }
 
     await auditService.record({
-      actorId: supplierId,
+      actorId,
       actorRole,
       action: AuditAction.PRODUCE_CREATED,
       entityType: 'Produce',
       entityId: produce.id,
-      metadata: { crop: produce.crop, quantity: produce.quantity, expectedPrice: produce.expectedPrice },
+      metadata: {
+        crop: produce.crop,
+        quantity: produce.quantity,
+        unit: produce.unit,
+        listingTier: produce.listingTier,
+        managedByFpoId,
+      },
       req,
     });
 
@@ -112,11 +204,38 @@ export class ProduceService {
       throw new Error('PRODUCE_NOT_FOUND');
     }
 
-    if (existingProduce.supplierId !== actorId && actorRole !== 'ADMIN') {
+    let authorized = existingProduce.supplierId === actorId || existingProduce.managedByFpoId === actorId || actorRole === Role.ADMIN;
+    if (!authorized && actorRole === Role.FPO) {
+      const membership = await prisma.fpoMembership.findUnique({
+        where: { fpoUserId_farmerUserId: { fpoUserId: actorId, farmerUserId: existingProduce.supplierId } },
+      });
+      authorized = Boolean(membership && membership.status === 'ACTIVE' && membership.canManageListings);
+    }
+    if (!authorized) {
       throw new Error('FORBIDDEN');
     }
 
-    const { crop, quantity, harvestDate, location, qualityGrade, expectedPrice, status, latitude, longitude } = body;
+    const {
+      crop,
+      quantity,
+      harvestDate,
+      location,
+      qualityGrade,
+      expectedPrice,
+      status,
+      latitude,
+      longitude,
+      unit,
+      listingTier,
+      minOrderQty,
+      maxOrderQty,
+      availableFrom,
+      availableUntil,
+      pickupPointName,
+      pickupInstructions,
+      pickupLat,
+      pickupLng,
+    } = body;
     const updateData: Record<string, unknown> = {};
 
     if (crop !== undefined) {
@@ -127,15 +246,77 @@ export class ProduceService {
       if (!isPositiveFiniteNumber(quantity)) throw new Error('VALIDATION:Quantity must be a positive number');
       updateData.quantity = roundQuantity(quantity);
     }
+    if (unit !== undefined) {
+      if (typeof unit !== 'string' || !Object.values(ProduceUnit).includes(unit as ProduceUnit)) {
+        throw new Error('VALIDATION:Invalid produce unit');
+      }
+      updateData.unit = unit;
+    }
+    if (listingTier !== undefined) {
+      if (typeof listingTier !== 'string' || !Object.values(ListingTier).includes(listingTier as ListingTier)) {
+        throw new Error('VALIDATION:Invalid listingTier');
+      }
+      updateData.listingTier = listingTier;
+    }
+    if (minOrderQty !== undefined) {
+      if (!isPositiveFiniteNumber(minOrderQty)) throw new Error('VALIDATION:minOrderQty must be a positive number');
+      updateData.minOrderQty = roundQuantity(minOrderQty);
+    }
+    if (maxOrderQty !== undefined) {
+      const resolvedMin = (updateData.minOrderQty as number | undefined) ?? existingProduce.minOrderQty;
+      if (maxOrderQty === null) {
+        updateData.maxOrderQty = null;
+      } else if (!isPositiveFiniteNumber(maxOrderQty) || roundQuantity(maxOrderQty) < resolvedMin) {
+        throw new Error('VALIDATION:maxOrderQty must be >= minOrderQty');
+      } else {
+        updateData.maxOrderQty = roundQuantity(maxOrderQty);
+      }
+    }
     if (harvestDate !== undefined) {
       if (!isNonEmptyString(harvestDate)) throw new Error('VALIDATION:Invalid harvest date');
       const parsedDate = new Date(harvestDate);
       if (isNaN(parsedDate.getTime())) throw new Error('VALIDATION:Invalid harvest date');
       updateData.harvestDate = parsedDate;
     }
+    if (availableFrom !== undefined) {
+      if (availableFrom === null || availableFrom === '') {
+        updateData.availableFrom = null;
+      } else if (typeof availableFrom === 'string') {
+        const parsed = new Date(availableFrom);
+        if (isNaN(parsed.getTime())) throw new Error('VALIDATION:Invalid availableFrom date');
+        updateData.availableFrom = parsed;
+      } else {
+        throw new Error('VALIDATION:Invalid availableFrom date');
+      }
+    }
+    if (availableUntil !== undefined) {
+      if (availableUntil === null || availableUntil === '') {
+        updateData.availableUntil = null;
+      } else if (typeof availableUntil === 'string') {
+        const parsed = new Date(availableUntil);
+        if (isNaN(parsed.getTime())) throw new Error('VALIDATION:Invalid availableUntil date');
+        updateData.availableUntil = parsed;
+      } else {
+        throw new Error('VALIDATION:Invalid availableUntil date');
+      }
+    }
+    const resultingFrom =
+      updateData.availableFrom !== undefined ? (updateData.availableFrom as Date | null) : existingProduce.availableFrom;
+    const resultingUntil =
+      updateData.availableUntil !== undefined ? (updateData.availableUntil as Date | null) : existingProduce.availableUntil;
+    if (resultingFrom && resultingUntil && resultingUntil < resultingFrom) {
+      throw new Error('VALIDATION:availableUntil must be >= availableFrom');
+    }
+
     if (location !== undefined) {
       if (!isNonEmptyString(location)) throw new Error('VALIDATION:Invalid location');
       updateData.location = location.trim();
+    }
+    if (pickupPointName !== undefined) {
+      updateData.pickupPointName = isNonEmptyString(pickupPointName) ? pickupPointName.trim() : null;
+    }
+    if (pickupInstructions !== undefined) {
+      updateData.pickupInstructions = isNonEmptyString(pickupInstructions) ? pickupInstructions.trim() : null;
     }
     if (qualityGrade !== undefined) {
       if (!isNonEmptyString(qualityGrade)) throw new Error('VALIDATION:Invalid quality grade');
@@ -152,6 +333,13 @@ export class ProduceService {
       updateData.latitude = latitude;
       updateData.longitude = longitude;
     }
+    if (pickupLat !== undefined || pickupLng !== undefined) {
+      if (!isValidCoordinates(pickupLat, pickupLng)) {
+        throw new Error('VALIDATION:Invalid pickupLat/pickupLng coordinates');
+      }
+      updateData.pickupLat = pickupLat;
+      updateData.pickupLng = pickupLng;
+    }
     if (status !== undefined) {
       if (typeof status !== 'string' || !Object.values(ProduceStatus).includes(status as ProduceStatus)) {
         throw new Error('VALIDATION:Invalid status');
@@ -160,6 +348,12 @@ export class ProduceService {
         updateData.quantity !== undefined ? (updateData.quantity as number) : existingProduce.quantity;
       if (status === 'AVAILABLE' && resultingQuantity <= 0) {
         throw new Error('VALIDATION:Cannot set status to AVAILABLE when quantity is zero');
+      }
+      if (status === 'AVAILABLE' && (ENV.REQUIRE_VERIFIED_FARMER_TO_PUBLISH || process.env.REQUIRE_VERIFIED_FARMER_TO_PUBLISH === 'true')) {
+        const owner = await prisma.user.findUnique({ where: { id: existingProduce.supplierId } });
+        if (owner && owner.verificationStatus !== VerificationStatus.VERIFIED) {
+          throw new Error('VERIFICATION_REQUIRED_TO_PUBLISH');
+        }
       }
       if (status === 'SOLD') {
         const activeOrderCount = await prisma.order.count({
@@ -175,10 +369,17 @@ export class ProduceService {
     const updatedProduce = await prisma.produce.update({
       where: { id: produceId },
       data: updateData,
+      include: {
+        photos: { orderBy: { sortOrder: 'asc' } },
+        supplier: { select: { id: true, name: true, location: true, verificationStatus: true } },
+      },
     });
 
     if (latitude !== undefined && longitude !== undefined && isValidCoordinates(latitude, longitude)) {
       await geoService.syncProduceLocationGeo(produceId, latitude as number, longitude as number);
+    }
+    if (pickupLat !== undefined && pickupLng !== undefined && isValidCoordinates(pickupLat, pickupLng)) {
+      await geoService.syncProducePickupGeo(produceId, pickupLat as number, pickupLng as number);
     }
 
     await auditService.record({
@@ -200,7 +401,14 @@ export class ProduceService {
       throw new Error('PRODUCE_NOT_FOUND');
     }
 
-    if (existingProduce.supplierId !== actorId && actorRole !== 'ADMIN') {
+    let authorized = existingProduce.supplierId === actorId || existingProduce.managedByFpoId === actorId || actorRole === Role.ADMIN;
+    if (!authorized && actorRole === Role.FPO) {
+      const membership = await prisma.fpoMembership.findUnique({
+        where: { fpoUserId_farmerUserId: { fpoUserId: actorId, farmerUserId: existingProduce.supplierId } },
+      });
+      authorized = Boolean(membership && membership.status === 'ACTIVE' && membership.canManageListings);
+    }
+    if (!authorized) {
       throw new Error('FORBIDDEN');
     }
 

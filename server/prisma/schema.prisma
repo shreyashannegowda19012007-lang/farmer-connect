@@ -23,6 +23,23 @@ enum ProduceStatus {
   DRAFT
 }
 
+enum ProduceUnit {
+  KG
+  GRAM
+  QUINTAL
+  TONNE
+  CRATE
+  BUNCH
+  PIECE
+  DOZEN
+}
+
+enum ListingTier {
+  RETAIL_SMALL
+  BULK_WHOLESALE
+  BOTH
+}
+
 enum RequirementStatus {
   OPEN
   FULFILLED
@@ -61,6 +78,21 @@ enum VerificationStatus {
   REJECTED
 }
 
+enum KycDocumentType {
+  AADHAAR_FRONT
+  AADHAAR_BACK
+  PAN_CARD
+  BANK_PASSBOOK
+  FARM_PROOF
+  SELFIE
+}
+
+enum KycDocumentStatus {
+  UPLOADED
+  VERIFIED
+  REJECTED
+}
+
 enum AuditAction {
   USER_REGISTERED
   USER_LOGIN_SUCCESS
@@ -80,6 +112,15 @@ enum AuditAction {
   ESCROW_LOCKED
   ESCROW_RELEASED
   ESCROW_CANCELLED
+  FARM_CREATED
+  FARM_UPDATED
+  KYC_SUBMITTED
+  KYC_APPROVED
+  KYC_REJECTED
+  KYC_DOCUMENT_VIEWED
+  FPO_MEMBER_ADDED
+  FPO_MEMBER_REMOVED
+  MEDIA_UPLOADED
 }
 
 model User {
@@ -98,16 +139,81 @@ model User {
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
 
+  farmerProfile    FarmerProfile?
   farms            Farm[]
   produce          Produce[]
+  managedProduce   Produce[]        @relation("ProduceManagedByFpo")
+  fpoMembers       FpoMembership[]  @relation("FpoParent")
+  fpoMemberships   FpoMembership[]  @relation("FpoMember")
   requirements     Requirement[]
-  ordersAsBuyer    Order[]        @relation("OrderBuyer")
-  ordersAsSupplier Order[]        @relation("OrderSupplier")
+  ordersAsBuyer    Order[]          @relation("OrderBuyer")
+  ordersAsSupplier Order[]          @relation("OrderSupplier")
   payments         Payment[]
-  escrowAsBuyer    EscrowLedger[] @relation("EscrowBuyer")
-  escrowAsSupplier EscrowLedger[] @relation("EscrowSupplier")
+  escrowAsBuyer    EscrowLedger[]   @relation("EscrowBuyer")
+  escrowAsSupplier EscrowLedger[]   @relation("EscrowSupplier")
   refreshTokens    RefreshToken[]
   auditLogs        AuditLog[]
+}
+
+model FarmerProfile {
+  id                 String    @id @default(uuid())
+  userId             String    @unique
+  displayName        String
+  preferredLanguage  String    @default("en") // en | hi | kn
+  village            String
+  district           String
+  state              String
+  pincode            String
+  upiId              String?
+  bankAccountLast4   String?
+  ifscCode           String?
+  kycProviderRef     String?
+  kycSubmittedAt     DateTime?
+  kycReviewedAt      DateTime?
+  kycReviewedById    String?
+  kycRejectionReason String?
+  fpoId              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents KycDocument[]
+}
+
+model KycDocument {
+  id              String            @id @default(uuid())
+  farmerProfileId String
+  docType         KycDocumentType
+  storageKey      String
+  mimeType        String
+  fileSizeBytes   Int
+  checksumSha256  String
+  status          KycDocumentStatus @default(UPLOADED)
+  reviewerNote    String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  farmerProfile FarmerProfile @relation(fields: [farmerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([farmerProfileId, docType])
+}
+
+model FpoMembership {
+  id                String   @id @default(uuid())
+  fpoUserId         String
+  farmerUserId      String
+  status            String   @default("ACTIVE") // ACTIVE | SUSPENDED
+  canManageListings Boolean  @default(true)
+  canReceivePayouts Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  fpoUser    User @relation("FpoParent", fields: [fpoUserId], references: [id], onDelete: Cascade)
+  farmerUser User @relation("FpoMember", fields: [farmerUserId], references: [id], onDelete: Cascade)
+
+  @@unique([fpoUserId, farmerUserId])
+  @@index([fpoUserId])
+  @@index([farmerUserId])
 }
 
 model Farm {
@@ -129,30 +235,63 @@ model Farm {
 }
 
 model Produce {
-  id            String                                @id @default(uuid())
-  supplierId    String
-  farmId        String?
-  crop          String
-  quantity      Float
-  harvestDate   DateTime
-  location      String
-  latitude      Float?
-  longitude     Float?
-  locationGeo   Unsupported("geography(Point, 4326)")?
-  qualityGrade  String
-  expectedPrice Float
-  status        ProduceStatus                         @default(AVAILABLE)
-  createdAt     DateTime                              @default(now())
-  updatedAt     DateTime                              @updatedAt
+  id                 String                                @id @default(uuid())
+  supplierId         String
+  farmId             String?
+  managedByFpoId     String?
+  crop               String
+  quantity           Float
+  unit               ProduceUnit                           @default(KG)
+  listingTier        ListingTier                           @default(BOTH)
+  minOrderQty        Float                                 @default(1)
+  maxOrderQty        Float?
+  harvestDate        DateTime
+  availableFrom      DateTime?
+  availableUntil     DateTime?
+  location           String
+  latitude           Float?
+  longitude          Float?
+  locationGeo        Unsupported("geography(Point, 4326)")?
+  pickupPointName    String?
+  pickupInstructions String?
+  pickupLat          Float?
+  pickupLng          Float?
+  pickupGeo          Unsupported("geography(Point, 4326)")?
+  qualityGrade       String
+  expectedPrice      Float
+  status             ProduceStatus                         @default(AVAILABLE)
+  createdAt          DateTime                              @default(now())
+  updatedAt          DateTime                              @updatedAt
 
-  supplier User    @relation(fields: [supplierId], references: [id])
-  farm     Farm?   @relation(fields: [farmId], references: [id], onDelete: SetNull)
-  orders   Order[]
+  supplier     User           @relation(fields: [supplierId], references: [id])
+  farm         Farm?          @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  managedByFpo User?          @relation("ProduceManagedByFpo", fields: [managedByFpoId], references: [id], onDelete: SetNull)
+  photos       ProducePhoto[]
+  orders       Order[]
 
   @@index([supplierId])
   @@index([farmId])
+  @@index([managedByFpoId])
+  @@index([listingTier, unit])
   @@index([status, quantity])
   @@index([crop])
+}
+
+model ProducePhoto {
+  id           String   @id @default(uuid())
+  produceId    String
+  storageKey   String
+  publicUrl    String
+  thumbnailUrl String?
+  width        Int?
+  height       Int?
+  sortOrder    Int      @default(0)
+  isPrimary    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  produce Produce @relation(fields: [produceId], references: [id], onDelete: Cascade)
+
+  @@index([produceId, sortOrder])
 }
 
 model Requirement {

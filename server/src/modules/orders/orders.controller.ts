@@ -69,6 +69,8 @@ export class OrdersController {
       if (error.message === 'PRODUCE_NOT_FOUND') return res.status(404).json({ success: false, message: 'Produce not found' });
       if (error.message === 'PRODUCE_UNAVAILABLE') return res.status(409).json({ success: false, message: 'Produce is no longer available' });
       if (error.message === 'INSUFFICIENT_INVENTORY') return res.status(409).json({ success: false, message: 'Insufficient inventory available' });
+      if (error.message === 'ORDER_BELOW_MIN_QTY') return res.status(400).json({ success: false, message: 'Order quantity is below the minimum order quantity for this listing' });
+      if (error.message === 'ORDER_ABOVE_MAX_QTY') return res.status(400).json({ success: false, message: 'Order quantity exceeds the maximum order quantity per order' });
       if (error.message === 'INVALID_REQUIREMENT') return res.status(400).json({ success: false, message: 'Invalid or unauthorized requirement' });
       if (error.message === 'REQUIREMENT_MISMATCH') return res.status(400).json({ success: false, message: 'Produce crop or grade does not match requirement' });
       if (error.message === 'REQUIREMENT_QUANTITY_EXCEEDED') return res.status(400).json({ success: false, message: 'Order quantity exceeds open requirement quantity' });

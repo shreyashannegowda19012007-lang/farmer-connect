@@ -1,26 +1,63 @@
-import { Role, Produce, Requirement, Order, EscrowEntry, MatchItem } from '../../types';
+import { ShieldCheck } from 'lucide-react';
+import { Role, Produce, Requirement, Order, EscrowEntry, MatchItem, VerificationStatus } from '../../types';
 import { KPI } from '../KPI';
 import { Chart } from '../Chart';
 
 export function DashboardView({
   role,
+  verificationStatus,
   myProduce,
   allProduce,
   myReqs,
   matches,
   orders,
   escrowEntries,
+  onOpenOnboarding,
 }: {
   role: Role;
+  verificationStatus?: VerificationStatus;
   myProduce: Produce[];
   allProduce: Produce[];
   myReqs: Requirement[];
   matches: MatchItem[];
   orders: Order[];
   escrowEntries: EscrowEntry[];
+  onOpenOnboarding?: () => void;
 }) {
   return (
     <>
+      {(role === 'FARMER' || role === 'FPO') && verificationStatus !== 'VERIFIED' && onOpenOnboarding && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: '#fffbe6',
+            border: '1px solid #ffe58f',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            fontSize: 13,
+          }}
+        >
+          <span>
+            <b>Verification Status: {verificationStatus || 'UNVERIFIED'}</b> — Complete Farmer Onboarding & KYC to earn your Verified Farmer badge.
+          </span>
+          <button type="button" className="btn light" style={{ padding: '5px 12px', fontSize: 12 }} onClick={onOpenOnboarding}>
+            Open Verification & KYC
+          </button>
+        </div>
+      )}
+      {(role === 'FARMER' || role === 'FPO') && verificationStatus === 'VERIFIED' && (
+        <div style={{ marginBottom: 14 }}>
+          <span className="badge green" style={{ fontSize: 12, padding: '5px 10px' }}>
+            <ShieldCheck size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+            Verified Supplier Account (KYC Approved)
+          </span>
+        </div>
+      )}
       <div className="cards">
         {role === 'FARMER' || role === 'FPO' ? (
           <>

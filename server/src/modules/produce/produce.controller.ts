@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { ListingTier, ProduceUnit } from '@prisma/client';
 import { geoService } from '../geo/geo.service';
 import { produceService } from './produce.service';
 import { parseProduceFilters, validateCreateProduceBody } from './produce.validators';
@@ -49,7 +50,27 @@ export class ProduceController {
       const crop = typeof req.query.crop === 'string' && req.query.crop.trim() ? req.query.crop.trim() : undefined;
       const grade = typeof req.query.grade === 'string' && req.query.grade.trim() ? req.query.grade.trim() : undefined;
 
-      const produce = await geoService.findNearbyProduce({ lat, lng, radiusKm, crop, grade });
+      const rawTier = typeof req.query.listingTier === 'string' ? req.query.listingTier.trim() : undefined;
+      if (rawTier && rawTier !== 'ALL' && !Object.values(ListingTier).includes(rawTier as ListingTier)) {
+        return res.status(400).json({ success: false, message: 'Invalid listingTier filter' });
+      }
+
+      const rawUnit = typeof req.query.unit === 'string' ? req.query.unit.trim() : undefined;
+      if (rawUnit && rawUnit !== 'ALL' && !Object.values(ProduceUnit).includes(rawUnit as ProduceUnit)) {
+        return res.status(400).json({ success: false, message: 'Invalid unit filter' });
+      }
+
+      const produce = await geoService.findNearbyProduce({
+        lat,
+        lng,
+        radiusKm,
+        crop,
+        grade,
+        listingTier: rawTier && rawTier !== 'ALL' ? (rawTier as ListingTier) : undefined,
+        unit: rawUnit && rawUnit !== 'ALL' ? (rawUnit as ProduceUnit) : undefined,
+        verifiedOnly: req.query.verifiedOnly === 'true',
+        availableNow: req.query.availableNow === 'true',
+      });
       return res.json({ success: true, data: { produce } });
     } catch (error) {
       req.log?.error({ err: error }, 'Get nearby produce error');
@@ -89,6 +110,12 @@ export class ProduceController {
       if (error.message === 'INVALID_FARM') {
         return res.status(400).json({ success: false, message: 'Invalid or unauthorized farmId' });
       }
+      if (error.message === 'FORBIDDEN_DELEGATION') {
+        return res.status(403).json({ success: false, message: 'Not authorized to manage listings for this farmer' });
+      }
+      if (error.message === 'VERIFICATION_REQUIRED_TO_PUBLISH') {
+        return res.status(403).json({ success: false, message: 'KYC verification is required before publishing AVAILABLE produce. Save as DRAFT or complete KYC first.' });
+      }
       req.log?.error({ err: error }, 'Create produce error');
       return res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -113,6 +140,9 @@ export class ProduceController {
       if (error.message === 'PRODUCE_NOT_FOUND') return res.status(404).json({ success: false, message: 'Produce not found' });
       if (error.message === 'FORBIDDEN') {
         return res.status(403).json({ success: false, message: 'Forbidden: Insufficient permissions to modify this record' });
+      }
+      if (error.message === 'VERIFICATION_REQUIRED_TO_PUBLISH') {
+        return res.status(403).json({ success: false, message: 'KYC verification is required before publishing AVAILABLE produce.' });
       }
       if (typeof error?.message === 'string' && error.message.startsWith('VALIDATION:')) {
         return res.status(400).json({ success: false, message: error.message.slice('VALIDATION:'.length) });

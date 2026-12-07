@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { ProduceStatus } from '@prisma/client';
+import { ListingTier, ProduceStatus, ProduceUnit } from '@prisma/client';
 import {
   isNonEmptyString,
   isPositiveFiniteNumber,
@@ -20,6 +20,10 @@ export interface ProduceFilters {
   harvestFrom?: Date;
   harvestTo?: Date;
   status?: ProduceStatus;
+  listingTier?: ListingTier;
+  unit?: ProduceUnit;
+  verifiedOnly?: boolean;
+  availableNow?: boolean;
 }
 
 function getQueryString(val: unknown): string | undefined {
@@ -78,6 +82,25 @@ export function parseProduceFilters(req: Request, allowStatusFilter = false): Pr
   filters.harvestFrom = parseQueryDate(q.harvestFrom, 'harvestFrom', false);
   filters.harvestTo = parseQueryDate(q.harvestTo, 'harvestTo', true);
 
+  const tier = getQueryString(q.listingTier);
+  if (tier && tier.toUpperCase() !== 'ALL') {
+    if (!Object.values(ListingTier).includes(tier as ListingTier)) {
+      throw new Error('INVALID_QUERY:listingTier must be RETAIL_SMALL, BULK_WHOLESALE, or BOTH');
+    }
+    filters.listingTier = tier as ListingTier;
+  }
+
+  const unit = getQueryString(q.unit);
+  if (unit && unit.toUpperCase() !== 'ALL') {
+    if (!Object.values(ProduceUnit).includes(unit as ProduceUnit)) {
+      throw new Error('INVALID_QUERY:Invalid produce unit');
+    }
+    filters.unit = unit as ProduceUnit;
+  }
+
+  if (q.verifiedOnly === 'true') filters.verifiedOnly = true;
+  if (q.availableNow === 'true') filters.availableNow = true;
+
   if (allowStatusFilter) {
     const status = getQueryString(q.status);
     if (status && status.toUpperCase() !== 'ALL') {
@@ -100,8 +123,14 @@ export function applyProduceFilters<
     expectedPrice: number;
     harvestDate: Date;
     status: ProduceStatus;
+    unit: ProduceUnit;
+    listingTier: ListingTier;
+    availableFrom: Date | null;
+    availableUntil: Date | null;
+    supplier?: { verificationStatus?: string } | null;
   }
 >(items: T[], filters: ProduceFilters): T[] {
+  const now = new Date();
   return items.filter(p => {
     if (filters.crop && !normalizeCrop(p.crop).includes(filters.crop)) return false;
     if (filters.location && !p.location.toLowerCase().includes(filters.location)) return false;
@@ -112,12 +141,43 @@ export function applyProduceFilters<
     if (filters.harvestFrom && p.harvestDate < filters.harvestFrom) return false;
     if (filters.harvestTo && p.harvestDate > filters.harvestTo) return false;
     if (filters.status && p.status !== filters.status) return false;
+    if (filters.unit && p.unit !== filters.unit) return false;
+    if (filters.listingTier && filters.listingTier !== ListingTier.BOTH) {
+      if (p.listingTier !== filters.listingTier && p.listingTier !== ListingTier.BOTH) return false;
+    }
+    if (filters.verifiedOnly && p.supplier?.verificationStatus !== 'VERIFIED') return false;
+    if (filters.availableNow) {
+      if (p.availableFrom && p.availableFrom > now) return false;
+      if (p.availableUntil && p.availableUntil < now) return false;
+    }
     return true;
   });
 }
 
 export function validateCreateProduceBody(body: Record<string, unknown>) {
-  const { crop, quantity, harvestDate, location, qualityGrade, expectedPrice, latitude, longitude, farmId } = body;
+  const {
+    crop,
+    quantity,
+    harvestDate,
+    location,
+    qualityGrade,
+    expectedPrice,
+    latitude,
+    longitude,
+    farmId,
+    unit,
+    listingTier,
+    minOrderQty,
+    maxOrderQty,
+    availableFrom,
+    availableUntil,
+    pickupPointName,
+    pickupInstructions,
+    pickupLat,
+    pickupLng,
+    status,
+    forFarmerUserId,
+  } = body;
 
   if (
     !isNonEmptyString(crop) ||
@@ -139,8 +199,74 @@ export function validateCreateProduceBody(body: Record<string, unknown>) {
     return { error: 'Invalid latitude/longitude coordinates' };
   }
 
+  if ((pickupLat !== undefined || pickupLng !== undefined) && !isValidCoordinates(pickupLat, pickupLng)) {
+    return { error: 'Invalid pickupLat/pickupLng coordinates' };
+  }
+
   if (farmId !== undefined && farmId !== null && !isValidUUID(farmId)) {
     return { error: 'Invalid farmId format' };
+  }
+
+  if (forFarmerUserId !== undefined && forFarmerUserId !== null && !isValidUUID(forFarmerUserId)) {
+    return { error: 'Invalid forFarmerUserId format' };
+  }
+
+  let resolvedUnit: ProduceUnit = ProduceUnit.KG;
+  if (unit !== undefined) {
+    if (typeof unit !== 'string' || !Object.values(ProduceUnit).includes(unit as ProduceUnit)) {
+      return { error: 'Invalid produce unit' };
+    }
+    resolvedUnit = unit as ProduceUnit;
+  }
+
+  let resolvedTier: ListingTier = ListingTier.BOTH;
+  if (listingTier !== undefined) {
+    if (typeof listingTier !== 'string' || !Object.values(ListingTier).includes(listingTier as ListingTier)) {
+      return { error: 'Invalid listingTier' };
+    }
+    resolvedTier = listingTier as ListingTier;
+  }
+
+  let resolvedMinOrderQty = 1;
+  if (minOrderQty !== undefined && minOrderQty !== null) {
+    if (!isPositiveFiniteNumber(minOrderQty)) {
+      return { error: 'minOrderQty must be a positive number' };
+    }
+    resolvedMinOrderQty = roundQuantity(minOrderQty);
+  }
+
+  let resolvedMaxOrderQty: number | null = null;
+  if (maxOrderQty !== undefined && maxOrderQty !== null) {
+    if (!isPositiveFiniteNumber(maxOrderQty) || roundQuantity(maxOrderQty) < resolvedMinOrderQty) {
+      return { error: 'maxOrderQty must be a positive number >= minOrderQty' };
+    }
+    resolvedMaxOrderQty = roundQuantity(maxOrderQty);
+  }
+
+  let parsedAvailFrom: Date | null = null;
+  if (availableFrom !== undefined && availableFrom !== null && availableFrom !== '') {
+    if (typeof availableFrom !== 'string') return { error: 'Invalid availableFrom date' };
+    parsedAvailFrom = new Date(availableFrom);
+    if (isNaN(parsedAvailFrom.getTime())) return { error: 'Invalid availableFrom date' };
+  }
+
+  let parsedAvailUntil: Date | null = null;
+  if (availableUntil !== undefined && availableUntil !== null && availableUntil !== '') {
+    if (typeof availableUntil !== 'string') return { error: 'Invalid availableUntil date' };
+    parsedAvailUntil = new Date(availableUntil);
+    if (isNaN(parsedAvailUntil.getTime())) return { error: 'Invalid availableUntil date' };
+  }
+
+  if (parsedAvailFrom && parsedAvailUntil && parsedAvailUntil < parsedAvailFrom) {
+    return { error: 'availableUntil must be on or after availableFrom' };
+  }
+
+  let requestedStatus: ProduceStatus | undefined;
+  if (status !== undefined) {
+    if (status !== ProduceStatus.AVAILABLE && status !== ProduceStatus.DRAFT) {
+      return { error: 'Initial status must be AVAILABLE or DRAFT' };
+    }
+    requestedStatus = status;
   }
 
   return {
@@ -154,6 +280,18 @@ export function validateCreateProduceBody(body: Record<string, unknown>) {
       latitude: typeof latitude === 'number' ? latitude : undefined,
       longitude: typeof longitude === 'number' ? longitude : undefined,
       farmId: typeof farmId === 'string' ? farmId : undefined,
+      forFarmerUserId: typeof forFarmerUserId === 'string' ? forFarmerUserId : undefined,
+      unit: resolvedUnit,
+      listingTier: resolvedTier,
+      minOrderQty: resolvedMinOrderQty,
+      maxOrderQty: resolvedMaxOrderQty,
+      availableFrom: parsedAvailFrom,
+      availableUntil: parsedAvailUntil,
+      pickupPointName: isNonEmptyString(pickupPointName) ? pickupPointName.trim() : null,
+      pickupInstructions: isNonEmptyString(pickupInstructions) ? pickupInstructions.trim() : null,
+      pickupLat: typeof pickupLat === 'number' ? pickupLat : undefined,
+      pickupLng: typeof pickupLng === 'number' ? pickupLng : undefined,
+      status: requestedStatus,
     },
   };
 }

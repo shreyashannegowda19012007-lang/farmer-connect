@@ -102,4 +102,31 @@ jobs:
         env:
           E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_e2e?schema=public
           REDIS_URL: redis://127.0.0.1:6379
+          API_PUBLIC_URL: http://127.0.0.1:3001
+          STORAGE_PROVIDER: local
+          KYC_PROVIDER: sandbox
         run: npm run test:e2e
+
+  flutter-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.x'
+          channel: 'stable'
+
+      - name: Install Flutter dependencies
+        working-directory: mobile/farmer_app
+        run: flutter pub get
+
+      - name: Run Flutter static analyzer
+        working-directory: mobile/farmer_app
+        run: flutter analyze
+
+      - name: Run Flutter unit and widget tests
+        working-directory: mobile/farmer_app
+        run: flutter test

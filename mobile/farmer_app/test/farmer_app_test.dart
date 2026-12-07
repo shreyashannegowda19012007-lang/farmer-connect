@@ -1,0 +1,376 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:farmer_app/core/api_client.dart';
+import 'package:farmer_app/core/token_storage.dart';
+import 'package:farmer_app/features/earnings/earnings_repository.dart';
+import 'package:farmer_app/features/listings/listings_repository.dart';
+import 'package:farmer_app/features/onboarding/onboarding_repository.dart';
+import 'package:farmer_app/features/onboarding/onboarding_screen.dart';
+import 'package:farmer_app/features/orders/order_models.dart';
+import 'package:farmer_app/features/orders/orders_repository.dart';
+import 'package:farmer_app/l10n/app_strings.dart';
+import 'package:farmer_app/main.dart';
+
+void main() {
+  group('ApiClient & Token Refresh', () {
+    test('refreshes expired access token on 401 and retries original GET', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'expired-jwt', refreshToken: 'refresh-1'));
+      var produceCalls = 0;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/produce/mine') {
+          produceCalls++;
+          if (produceCalls == 1) {
+            return http.Response(jsonEncode({'success': false, 'message': 'Expired'}), 401);
+          }
+          expect(req.headers['Authorization'], 'Bearer new-jwt');
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'produce': []},
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/auth/refresh') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'token': 'new-jwt', 'refreshToken': 'refresh-2'},
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = ListingsRepository(apiClient: api);
+      final items = await repo.fetchMyListings();
+
+      expect(items, isEmpty);
+      expect(produceCalls, 2);
+      final updatedTokens = await storage.readTokens();
+      expect(updatedTokens?.accessToken, 'new-jwt');
+      expect(updatedTokens?.refreshToken, 'refresh-2');
+    });
+  });
+
+  group('Domain Repositories & Translations', () {
+    test('OrdersRepository progression & EarningsRepository simulated totals', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'valid-jwt'));
+      String? patchedStatus;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/orders/mine') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'orders': [
+                  {
+                    'id': 'ord-1',
+                    'agreedQuantity': 10,
+                    'agreedPrice': 50,
+                    'status': 'DELIVERED',
+                    'buyer': {'name': 'FreshMart', 'location': 'Bengaluru'},
+                    'produce': {'crop': 'Tomato', 'unit': 'CRATE'},
+                  },
+                  {
+                    'id': 'ord-2',
+                    'agreedQuantity': 5,
+                    'agreedPrice': 100,
+                    'status': 'PENDING',
+                    'buyer': {'name': 'Metro', 'location': 'Mysuru'},
+                    'produce': {'crop': 'Onion', 'unit': 'KG'},
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/orders/ord-2/status') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          patchedStatus = body['status']?.toString();
+          return http.Response(jsonEncode({'success': true}), 200);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final ordersRepo = OrdersRepository(apiClient: api);
+      final earningsRepo = EarningsRepository(ordersRepository: ordersRepo);
+
+      final orders = await ordersRepo.fetchMyOrders();
+      expect(orders.length, 2);
+      expect(orders[0].nextSupplierStatus, isNull);
+      expect(orders[1].nextSupplierStatus, 'CONFIRMED');
+
+      await ordersRepo.advanceStatus('ord-2', 'CONFIRMED');
+      expect(patchedStatus, 'CONFIRMED');
+
+      final summary = await earningsRepo.computeSimulatedSummary();
+      expect(summary.totalOrders, 2);
+      expect(summary.deliveredOrders, 1);
+      expect(summary.grossOrderValueInr, 1000);
+      expect(summary.deliveredValueInr, 500);
+
+      expect(const FarmerOrderModel(
+        id: 'x',
+        crop: 'Tomato',
+        unit: 'KG',
+        agreedQuantity: 1,
+        agreedPrice: 1,
+        status: 'PICKUP',
+        buyerName: 'B',
+      ).nextSupplierStatus, 'IN_TRANSIT');
+    });
+
+    test('Multilingual AppLocaleController switches EN -> HI -> KN', () {
+      final ctrl = AppLocaleController();
+      expect(ctrl.t('tab_listings'), 'Listings');
+      ctrl.setLang(AppLang.hi);
+      expect(ctrl.t('tab_listings'), 'उपज');
+      ctrl.setLang(AppLang.kn);
+      expect(ctrl.t('tab_listings'), 'ಬೆಳೆಗಳು');
+    });
+  });
+
+  group('FarmerConnectApp Widget Flows', () {
+    testWidgets('OTP login flow, rich listing creation, language switch, and simulated earnings tab', (tester) async {
+      final storage = MemoryTokenStorage();
+      final listingsStore = <Map<String, dynamic>>[
+        {
+          'id': 'p-1',
+          'crop': 'Banana',
+          'quantity': 40,
+          'unit': 'CRATE',
+          'listingTier': 'RETAIL_SMALL',
+          'minOrderQty': 2,
+          'harvestDate': '2026-12-20T00:00:00Z',
+          'location': 'Mandya',
+          'qualityGrade': 'Grade A',
+          'expectedPrice': 450,
+          'status': 'AVAILABLE',
+        }
+      ];
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/auth/otp/request') {
+          return http.Response(
+            jsonEncode({'success': true, 'data': {'phone': '+919876543210', 'devOtp': '123456'}}),
+            200,
+          );
+        }
+        if (req.url.path == '/api/auth/otp/verify') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'token': 'jwt-farmer',
+                'refreshToken': 'rt-farmer',
+                'user': {
+                  'id': 'u-1',
+                  'name': 'Ramesh Farmer',
+                  'role': 'FARMER',
+                  'phone': '+919876543210',
+                  'verificationStatus': 'VERIFIED',
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/produce/mine') {
+          return http.Response(jsonEncode({'success': true, 'data': {'produce': listingsStore}}), 200);
+        }
+        if (req.url.path == '/api/produce' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          listingsStore.add({
+            'id': 'p-2',
+            'crop': body['crop'],
+            'quantity': body['quantity'],
+            'unit': body['unit'] ?? 'KG',
+            'listingTier': body['listingTier'] ?? 'BOTH',
+            'minOrderQty': body['minOrderQty'] ?? 1,
+            'harvestDate': body['harvestDate'],
+            'location': body['location'],
+            'qualityGrade': body['qualityGrade'],
+            'expectedPrice': body['expectedPrice'],
+            'status': 'AVAILABLE',
+          });
+          return http.Response(jsonEncode({'success': true, 'data': {'produce': listingsStore.last}}), 201);
+        }
+        if (req.url.path == '/api/orders/mine') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'orders': [
+                  {
+                    'id': 'ord-9',
+                    'agreedQuantity': 4,
+                    'agreedPrice': 450,
+                    'status': 'CONFIRMED',
+                    'buyer': {'name': 'B2B Buyer', 'location': 'Bengaluru'},
+                    'produce': {'crop': 'Banana', 'unit': 'CRATE'},
+                  }
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/farmers/me/onboarding') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'onboarding': {
+                  'phoneVerified': true,
+                  'profileComplete': true,
+                  'farmMapped': true,
+                  'kycDocumentsUploaded': true,
+                  'verificationStatus': 'VERIFIED',
+                  'farms': [],
+                  'documents': [],
+                }
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final localeCtrl = AppLocaleController();
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+
+      await tester.pumpWidget(
+        FarmerConnectApp(
+          apiClient: api,
+          tokenStorage: storage,
+          localeController: localeCtrl,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts at Phone OTP sign-in screen
+      expect(find.text('Farmer Sign In'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('phone_input')), '+919876543210');
+      await tester.tap(find.byKey(const Key('send_otp_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sandbox Dev OTP: 123456'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('otp_input')), '123456');
+      await tester.tap(find.byKey(const Key('verify_otp_btn')));
+      await tester.pumpAndSettle();
+
+      // Dashboard shows Banana listing
+      expect(find.textContaining('Banana'), findsWidgets);
+
+      // Create new listing via FAB dialog
+      await tester.tap(find.byKey(const Key('add_listing_fab')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('create_crop')), 'Cabbage');
+      await tester.tap(find.byKey(const Key('submit_listing_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Cabbage'), findsWidgets);
+
+      // Switch to Earnings tab and verify simulation banner
+      await tester.tap(find.text('Earnings'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('SIMULATION'), findsOneWidget);
+      expect(find.textContaining('₹1800'), findsOneWidget);
+
+      // Switch language to Kannada and verify navigation label changes
+      localeCtrl.setLang(AppLang.kn);
+      await tester.pumpAndSettle();
+      expect(find.text('ಸಿಮ್ಯುಲೇಟೆಡ್ ಆದಾಯ'), findsOneWidget);
+    });
+
+    testWidgets('OnboardingScreen uploads private KYC bytes and submits', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'jwt'));
+      var kycSubmitted = false;
+      var uploadCount = 0;
+
+      final client = MockClient.streaming((req, bodyStream) async {
+        await bodyStream.drain<void>();
+        if (req.url.path == '/api/farmers/me/onboarding') {
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                jsonEncode({
+                  'success': true,
+                  'data': {
+                    'onboarding': {
+                      'phoneVerified': true,
+                      'profileComplete': true,
+                      'farmMapped': true,
+                      'kycDocumentsUploaded': uploadCount > 0,
+                      'verificationStatus': kycSubmitted ? 'PENDING' : 'UNVERIFIED',
+                      'farms': [
+                        {'id': 'f1', 'name': 'Plot 1', 'address': 'Mandya', 'latitude': 12.5, 'longitude': 76.8}
+                      ],
+                      'documents': [],
+                    }
+                  },
+                }),
+              ),
+            ),
+            200,
+          );
+        }
+        if (req.url.path == '/api/farmers/me/kyc/documents') {
+          uploadCount++;
+          return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode({'success': true}))), 201);
+        }
+        if (req.url.path == '/api/farmers/me/kyc/submit') {
+          kycSubmitted = true;
+          return http.StreamedResponse(
+            Stream.value(utf8.encode(jsonEncode({'success': true, 'data': {'verificationStatus': 'PENDING'}}))),
+            200,
+          );
+        }
+        return http.StreamedResponse(Stream.value(utf8.encode('{}')), 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = OnboardingRepository(apiClient: api);
+      final localeCtrl = AppLocaleController();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OnboardingScreen(
+              repository: repo,
+              localeController: localeCtrl,
+              pickFileBytes: () async => (bytes: [0x89, 0x50, 0x4E, 0x47], filename: 'aadhaar.png'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final listFinder = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(find.byKey(const Key('upload_kyc_btn')), 300, scrollable: listFinder);
+      await tester.tap(find.byKey(const Key('upload_kyc_btn')));
+      await tester.pumpAndSettle();
+      expect(uploadCount, 1);
+
+      await tester.scrollUntilVisible(find.byKey(const Key('submit_kyc_btn')), 200, scrollable: listFinder);
+      await tester.tap(find.byKey(const Key('submit_kyc_btn')));
+      await tester.pumpAndSettle();
+      expect(kycSubmitted, isTrue);
+      await tester.scrollUntilVisible(find.text('KYC: PENDING'), -300, scrollable: listFinder);
+      expect(find.text('KYC: PENDING'), findsOneWidget);
+    });
+  });
+}

@@ -1,5 +1,29 @@
 export type Role = 'FARMER' | 'FPO' | 'BUYER' | 'TRAVELLER' | 'ADMIN';
 
+export type VerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
+
+export type ProduceUnit =
+  | 'KG'
+  | 'GRAM'
+  | 'QUINTAL'
+  | 'TONNE'
+  | 'CRATE'
+  | 'BUNCH'
+  | 'PIECE'
+  | 'DOZEN';
+
+export type ListingTier = 'RETAIL_SMALL' | 'BULK_WHOLESALE' | 'BOTH';
+
+export type KycDocumentType =
+  | 'AADHAAR_FRONT'
+  | 'AADHAAR_BACK'
+  | 'PAN_CARD'
+  | 'BANK_PASSBOOK'
+  | 'FARM_PROOF'
+  | 'SELFIE';
+
+export type KycDocumentStatus = 'UPLOADED' | 'VERIFIED' | 'REJECTED';
+
 export interface User {
   id: string;
   name: string;
@@ -8,23 +32,153 @@ export interface User {
   phoneVerified?: boolean;
   role: Role;
   location?: string | null;
-  verificationStatus?: string;
+  verificationStatus?: VerificationStatus;
+}
+
+export interface ProducePhoto {
+  id: string;
+  produceId: string;
+  storageKey: string;
+  publicUrl: string;
+  thumbnailUrl?: string | null;
+  width?: number | null;
+  height?: number | null;
+  sortOrder: number;
+  isPrimary: boolean;
+  createdAt?: string;
 }
 
 export interface Produce {
   id: string;
   crop: string;
   quantity: number;
+  unit?: ProduceUnit;
+  listingTier?: ListingTier;
+  minOrderQty?: number;
+  maxOrderQty?: number | null;
   harvestDate: string;
+  availableFrom?: string | null;
+  availableUntil?: string | null;
   location: string;
+  pickupPointName?: string | null;
+  pickupInstructions?: string | null;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  farmId?: string | null;
+  managedByFpoId?: string | null;
   qualityGrade: string;
   expectedPrice: number;
-  status: 'AVAILABLE' | 'COMMITTED' | 'SOLD';
+  status: 'AVAILABLE' | 'COMMITTED' | 'SOLD' | 'EXPIRED' | 'DRAFT';
   supplier?: {
     id: string;
     name: string;
     location: string;
+    verificationStatus?: VerificationStatus;
   };
+  photos?: ProducePhoto[];
+}
+
+export interface FarmerProfile {
+  id: string;
+  userId: string;
+  displayName: string;
+  preferredLanguage: 'en' | 'hi' | 'kn' | string;
+  village: string;
+  district: string;
+  state: string;
+  pincode: string;
+  upiId?: string | null;
+  bankAccountLast4?: string | null;
+  ifscCode?: string | null;
+  kycProviderRef?: string | null;
+  kycSubmittedAt?: string | null;
+  kycReviewedAt?: string | null;
+  kycRejectionReason?: string | null;
+  fpoId?: string | null;
+}
+
+export interface Farm {
+  id: string;
+  ownerId: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  verificationStatus?: VerificationStatus;
+  createdAt?: string;
+}
+
+export interface KycDocument {
+  id: string;
+  farmerProfileId: string;
+  docType: KycDocumentType;
+  storageKey: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  checksumSha256: string;
+  status: KycDocumentStatus;
+  reviewerNote?: string | null;
+  createdAt?: string;
+}
+
+export interface FarmerOnboardingState {
+  phoneVerified: boolean;
+  profileComplete: boolean;
+  farmMapped: boolean;
+  kycDocumentsUploaded: boolean;
+  hasIdentityDoc: boolean;
+  hasSupportingDoc: boolean;
+  verificationStatus: VerificationStatus;
+  rejectionReason?: string | null;
+  kycProviderMode: string;
+  profile: FarmerProfile | null;
+  farms: Farm[];
+  documents: KycDocument[];
+}
+
+export interface AdminKycQueueItem {
+  id: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  phoneVerified: boolean;
+  location?: string | null;
+  verificationStatus: VerificationStatus;
+  createdAt: string;
+  farmerProfile?: (FarmerProfile & { documents: KycDocument[] }) | null;
+  farms: Farm[];
+}
+
+export interface FpoMembership {
+  id: string;
+  fpoUserId: string;
+  farmerUserId: string;
+  status: 'ACTIVE' | 'SUSPENDED' | string;
+  canManageListings: boolean;
+  canReceivePayouts: boolean;
+  createdAt: string;
+  farmer: {
+    id: string;
+    name: string;
+    phone?: string | null;
+    phoneVerified?: boolean;
+    email?: string | null;
+    location?: string | null;
+    verificationStatus: VerificationStatus;
+    produceCount?: number;
+  };
+}
+
+export interface FpoEarningsSummary {
+  isSimulation: boolean;
+  simulationNotice: string;
+  memberCount: number;
+  totalActiveOrders: number;
+  deliveredOrders: number;
+  totalOrderValueInr: number;
+  escrowHeldPaise: number;
+  escrowReleasedPaise: number;
+  recentLedger: EscrowEntry[];
 }
 
 export interface Requirement {
@@ -69,7 +223,10 @@ export interface Order {
     location?: string;
   };
   produce?: {
+    id?: string;
     crop: string;
+    unit?: ProduceUnit;
+    managedByFpoId?: string | null;
   };
   events?: OrderEvent[];
 }

@@ -1,4 +1,5 @@
 import { execSync } from 'child_process';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -20,5 +21,15 @@ export default async function globalTeardown() {
     });
   } catch {
     // Non-fatal teardown cleanup
+  }
+
+  // Clean uploaded test files generated during E2E runs
+  const uploadsDir = path.join(serverDir, 'uploads');
+  for (const relPath of ['public/produce', 'private-kyc/kyc']) {
+    try {
+      fs.rmSync(path.join(uploadsDir, relPath), { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
   }
 }

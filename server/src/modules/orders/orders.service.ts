@@ -15,7 +15,7 @@ export class OrdersService {
       role === Role.ADMIN
         ? {}
         : {
-            OR: [{ buyerId: userId }, { supplierId: userId }],
+            OR: [{ buyerId: userId }, { supplierId: userId }, { produce: { managedByFpoId: userId } }],
           };
 
     return await prisma.order.findMany({
@@ -24,7 +24,7 @@ export class OrdersService {
       include: {
         buyer: { select: { name: true, location: true } },
         supplier: { select: { name: true, location: true } },
-        produce: { select: { crop: true } },
+        produce: { select: { crop: true, unit: true, managedByFpoId: true } },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -33,13 +33,13 @@ export class OrdersService {
   async listMine(userId: string) {
     return await prisma.order.findMany({
       where: {
-        OR: [{ buyerId: userId }, { supplierId: userId }],
+        OR: [{ buyerId: userId }, { supplierId: userId }, { produce: { managedByFpoId: userId } }],
       },
       orderBy: { createdAt: 'desc' },
       include: {
         buyer: { select: { name: true, location: true } },
         supplier: { select: { name: true, location: true } },
-        produce: { select: { crop: true } },
+        produce: { select: { crop: true, unit: true, managedByFpoId: true } },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -75,6 +75,11 @@ export class OrdersService {
       if (!produce) throw new Error('PRODUCE_NOT_FOUND');
       if (produce.status !== ProduceStatus.AVAILABLE) throw new Error('PRODUCE_UNAVAILABLE');
       if (produce.quantity < orderQty) throw new Error('INSUFFICIENT_INVENTORY');
+      const effectiveMin = Math.min(produce.minOrderQty, produce.quantity);
+      if (orderQty < effectiveMin) throw new Error('ORDER_BELOW_MIN_QTY');
+      if (produce.maxOrderQty !== null && orderQty > produce.maxOrderQty) {
+        throw new Error('ORDER_ABOVE_MAX_QTY');
+      }
 
       if (requirementId) {
         const reqCheck = await tx.requirement.findUnique({ where: { id: requirementId } });
@@ -176,15 +181,21 @@ export class OrdersService {
     let cancelledEscrowCount = 0;
 
     const updatedOrder = await prisma.$transaction(async tx => {
-      const currentOrder = await tx.order.findUnique({ where: { id: orderId } });
+      const currentOrder = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { produce: { select: { managedByFpoId: true } } },
+      });
       if (!currentOrder) throw new Error('ORDER_NOT_FOUND');
 
       previousStatus = currentOrder.status;
 
+      const isDelegatedFpo =
+        actorRole === Role.FPO && currentOrder.produce?.managedByFpoId === actorId;
+
       validateOrderTransition({
         currentStatus: currentOrder.status,
         nextStatus,
-        actorId,
+        actorId: isDelegatedFpo ? currentOrder.supplierId : actorId,
         actorRole,
         buyerId: currentOrder.buyerId,
         supplierId: currentOrder.supplierId,

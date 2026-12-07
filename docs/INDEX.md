@@ -5,6 +5,7 @@ Welcome to the Farmer Connect project documentation. The files listed below cove
 ## Architecture and Design
 - [Authentication Design](authentication_design.md): Describes JWT issuance, validation, and role-based access control.
 - [Database Design](database_design.md): Covers the Prisma schema, indexing strategies, and database constraints.
+- [Phase 2 Supply & Onboarding Guide](phase2_onboarding_and_supply_guide.md): Details private KYC isolation, S3/local storage, rich produce listings, FPO delegation, EN/HI/KN l10n, and Flutter Farmer App Beta.
 - [Order and Logistics Design](order_and_logistics_design.md): Outlines the state machine used for order fulfillment and inventory reservations.
 - [Payment Design](payment_design.md): Describes the idempotency models and the simulation layer for payments.
 - [Frontend Architecture](frontend_completion_report.md): Final audit report on the frontend application, UI integrations, and prototypes.

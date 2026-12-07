@@ -4,7 +4,13 @@ import { ENV } from '../../config/env';
 import { logger } from '../../config/logger';
 
 export interface NotificationJobData {
-  type: 'ORDER_CREATED' | 'ORDER_STATUS_CHANGED' | 'OTP_DISPATCH';
+  type:
+    | 'ORDER_CREATED'
+    | 'ORDER_STATUS_CHANGED'
+    | 'OTP_DISPATCH'
+    | 'KYC_SUBMITTED'
+    | 'KYC_APPROVED'
+    | 'KYC_REJECTED';
   orderId?: string;
   status?: string;
   recipientId?: string;

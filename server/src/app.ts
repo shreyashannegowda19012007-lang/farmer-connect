@@ -24,6 +24,10 @@ import escrowRoutes from './modules/escrow/escrow.routes';
 import geoRoutes from './modules/geo/geo.routes';
 import auditRoutes from './modules/audit/audit.routes';
 import healthRoutes from './modules/health/health.routes';
+import mediaRoutes from './modules/media/media.routes';
+import farmersRoutes from './modules/farmers/farmers.routes';
+import adminKycRoutes from './modules/admin/adminKyc.routes';
+import fpoRoutes from './modules/fpo/fpo.routes';
 
 initSentry();
 validateEnv();
@@ -45,12 +49,13 @@ export function createApp() {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
-          imgSrc: ["'self'", 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'http://localhost:*', 'http://127.0.0.1:*'],
           connectSrc: ["'self'"],
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],
         },
       },
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
       frameguard: { action: 'deny' },
       hsts: ENV.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
     })
@@ -84,6 +89,18 @@ export function createApp() {
     );
   }
 
+  // Public uploaded media static mount in local storage mode
+  if (ENV.STORAGE_PROVIDER !== 's3') {
+    app.use(
+      '/uploads/public',
+      (_req: Request, res: Response, next: NextFunction) => {
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        next();
+      },
+      express.static(path.resolve(__dirname, '../uploads/public'))
+    );
+  }
+
   // Domain routes
   app.use('/api/auth', authRoutes);
   app.use('/api/users', userRoutes);
@@ -94,6 +111,10 @@ export function createApp() {
   app.use('/api/payments', paymentRoutes);
   app.use('/api/escrow', escrowRoutes);
   app.use('/api/geo', geoRoutes);
+  app.use('/api/media', mediaRoutes);
+  app.use('/api/farmers', farmersRoutes);
+  app.use('/api/fpo', fpoRoutes);
+  app.use('/api/admin/kyc', adminKycRoutes);
   app.use('/api/admin/audit-logs', auditRoutes);
   app.use('/api/health', healthRoutes);
 

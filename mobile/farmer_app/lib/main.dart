@@ -1,0 +1,206 @@
+import 'package:flutter/material.dart';
+import 'core/api_client.dart';
+import 'core/theme.dart';
+import 'core/token_storage.dart';
+import 'features/auth/auth_models.dart';
+import 'features/auth/auth_repository.dart';
+import 'features/auth/auth_screen.dart';
+import 'features/earnings/earnings_repository.dart';
+import 'features/earnings/earnings_screen.dart';
+import 'features/listings/listings_repository.dart';
+import 'features/listings/listings_screen.dart';
+import 'features/onboarding/onboarding_repository.dart';
+import 'features/onboarding/onboarding_screen.dart';
+import 'features/orders/orders_repository.dart';
+import 'features/orders/orders_screen.dart';
+import 'l10n/app_strings.dart';
+
+const String _defaultApiUrl = String.fromEnvironment(
+  'API_BASE_URL',
+  defaultValue: 'http://10.0.2.2:3001/api',
+);
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const FarmerConnectApp());
+}
+
+class FarmerConnectApp extends StatefulWidget {
+  const FarmerConnectApp({
+    super.key,
+    this.apiClient,
+    this.tokenStorage,
+    this.localeController,
+    this.apiBaseUrl = _defaultApiUrl,
+  });
+
+  final ApiClient? apiClient;
+  final TokenStorage? tokenStorage;
+  final AppLocaleController? localeController;
+  final String apiBaseUrl;
+
+  @override
+  State<FarmerConnectApp> createState() => _FarmerConnectAppState();
+}
+
+class _FarmerConnectAppState extends State<FarmerConnectApp> {
+  late final TokenStorage _tokenStorage;
+  late final ApiClient _apiClient;
+  late final AuthRepository _authRepo;
+  late final ListingsRepository _listingsRepo;
+  late final OnboardingRepository _onboardingRepo;
+  late final OrdersRepository _ordersRepo;
+  late final EarningsRepository _earningsRepo;
+  late final AppLocaleController _localeController;
+
+  FarmerUser? _user;
+  bool _bootstrapping = true;
+  int _tabIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tokenStorage = widget.tokenStorage ?? SecureTokenStorage();
+    _apiClient = widget.apiClient ??
+        ApiClient(
+          baseUrl: widget.apiBaseUrl,
+          tokenStorage: _tokenStorage,
+          onUnauthorized: _handleUnauthorized,
+        );
+    _localeController = widget.localeController ?? AppLocaleController();
+    _authRepo = AuthRepository(apiClient: _apiClient, tokenStorage: _tokenStorage);
+    _listingsRepo = ListingsRepository(apiClient: _apiClient);
+    _onboardingRepo = OnboardingRepository(apiClient: _apiClient);
+    _ordersRepo = OrdersRepository(apiClient: _apiClient);
+    _earningsRepo = EarningsRepository(ordersRepository: _ordersRepo);
+    _restoreSession();
+  }
+
+  void _handleUnauthorized() {
+    if (!mounted) return;
+    setState(() {
+      _user = null;
+      _tabIndex = 0;
+    });
+  }
+
+  Future<void> _restoreSession() async {
+    final restored = await _authRepo.restoreSession();
+    if (!mounted) return;
+    setState(() {
+      _user = restored;
+      _bootstrapping = false;
+    });
+  }
+
+  Future<void> _logout() async {
+    await _authRepo.logout();
+    if (!mounted) return;
+    setState(() {
+      _user = null;
+      _tabIndex = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _localeController,
+      builder: (context, _) {
+        final t = _localeController.t;
+        return MaterialApp(
+          title: t('app_title'),
+          theme: FarmerTheme.build(),
+          debugShowCheckedModeBanner: false,
+          home: _bootstrapping
+              ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+              : _user == null
+                  ? AuthScreen(
+                      authRepository: _authRepo,
+                      localeController: _localeController,
+                      onAuthenticated: (u) => setState(() => _user = u),
+                    )
+                  : Scaffold(
+                      appBar: AppBar(
+                        title: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(t('app_title'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                            Text(
+                              '${_user!.name} · ${_user!.verificationStatus}',
+                              style: const TextStyle(fontSize: 11, color: Colors.black54),
+                            ),
+                          ],
+                        ),
+                        actions: [
+                          DropdownButton<AppLang>(
+                            value: _localeController.lang,
+                            underline: const SizedBox.shrink(),
+                            onChanged: (lang) {
+                              if (lang != null) _localeController.setLang(lang);
+                            },
+                            items: AppLang.values
+                                .map((l) => DropdownMenuItem(value: l, child: Text(l.label)))
+                                .toList(),
+                          ),
+                          IconButton(
+                            tooltip: t('logout'),
+                            onPressed: _logout,
+                            icon: const Icon(Icons.logout),
+                          ),
+                        ],
+                      ),
+                      body: IndexedStack(
+                        index: _tabIndex,
+                        children: [
+                          ListingsScreen(
+                            repository: _listingsRepo,
+                            localeController: _localeController,
+                            defaultLocation: _user?.location ?? 'Mandya',
+                          ),
+                          OrdersScreen(
+                            repository: _ordersRepo,
+                            localeController: _localeController,
+                          ),
+                          OnboardingScreen(
+                            repository: _onboardingRepo,
+                            localeController: _localeController,
+                            onVerificationUpdated: (status) {
+                              if (_user != null && _user!.verificationStatus != status) {
+                                setState(() {
+                                  _user = FarmerUser(
+                                    id: _user!.id,
+                                    name: _user!.name,
+                                    role: _user!.role,
+                                    email: _user!.email,
+                                    phone: _user!.phone,
+                                    phoneVerified: _user!.phoneVerified,
+                                    location: _user!.location,
+                                    verificationStatus: status,
+                                  );
+                                });
+                              }
+                            },
+                          ),
+                          EarningsScreen(
+                            repository: _earningsRepo,
+                            localeController: _localeController,
+                          ),
+                        ],
+                      ),
+                      bottomNavigationBar: NavigationBar(
+                        selectedIndex: _tabIndex,
+                        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+                        destinations: [
+                          NavigationDestination(icon: const Icon(Icons.grass), label: t('tab_listings')),
+                          NavigationDestination(icon: const Icon(Icons.local_shipping), label: t('tab_orders')),
+                          NavigationDestination(icon: const Icon(Icons.verified_user), label: t('tab_onboarding')),
+                          NavigationDestination(icon: const Icon(Icons.currency_rupee), label: t('tab_earnings')),
+                        ],
+                      ),
+                    ),
+        );
+      },
+    );
+  }
+}

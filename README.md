@@ -8,7 +8,10 @@ Farmer Connect is a modular full-stack agricultural supply chain platform connec
 
 ## Architecture & Key Features
 
-- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `geo`, `audit`, `health`).
+- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `farmers`, `fpo`, `media`, `admin`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `geo`, `audit`, `health`).
+- **Farmer Onboarding, KYC & Media Security**: 4-step farmer onboarding (`/onboarding`), private KYC storage (`LocalStorageProvider` / AWS S3 + 300s signed URLs audited via `KYC_DOCUMENT_VIEWED`), sandbox KYC adapter (`SANDBOX` / HTTP Digio/Karza), Admin KYC Queue (`/admin/kyc`), and WebP-resized produce photo uploads (`sharp`, max 5/listing).
+- **FPO Sub-Accounts & Rich Listings**: Multi-unit produce (`KG`, `QUINTAL`, `TONNE`, `CRATE`, etc.), Retail/Bulk tiers, min/max order bounds, availability windows, pickup points, and FPO member delegation (`/fpo/members`).
+- **Multilingual Web & Flutter Mobile (`mobile/farmer_app/`)**: English (`en`), Hindi (`hi`), and Kannada (`kn`) translations + low-literacy voice hints across the React SPA and the **Flutter Farmer App Beta** (OTP + Email auth, onboarding, listings, orders dispatch, simulated earnings).
 - **PostgreSQL 16 + PostGIS 3.4**: Native database enums, `CHECK` constraints, partial unique active-payment index, and `GIST` spatial indexes powering radius (`GET /api/produce/nearby`) and corridor (`GET /api/geo/corridor`) queries.
 - **Hardened Auth**: Email + password (`bcrypt`, `HS256` `15m` access JWT) plus **Phone OTP** (`mock` sandbox / `MSG91` HTTP provider) and **30d rotating opaque refresh tokens** with family reuse detection.
 - **Redis 7 + BullMQ**: Distributed auth rate-limiting, concurrency locks, health checks (`/api/health/ready`), notification stubs, and on-demand double-entry ledger reconciliation (`POST /api/admin/reconciliation/run`).
@@ -47,7 +50,9 @@ npm run seed
 - Frontend: `npm run dev` (`http://localhost:5173`)
 
 ### 6. Demo Accounts (`password123`)
-- **Farmer**: `farmer@demo.com` (`+919876543210`)
+- **Verified Farmer**: `farmer@demo.com` (`+919876543210`)
+- **Pending KYC Farmer**: `farmer-pending@demo.com` (`+919876543214`)
+- **FPO Member Farmer**: `farmer-member@demo.com` (`+919876543215`)
 - **FPO**: `fpo@demo.com` (`+919876543211`)
 - **Buyer**: `buyer@demo.com` (`+919876543212`)
 - **Admin**: `admin@demo.com` (`+919876543213`)
@@ -66,13 +71,16 @@ npm run build && cd server && npm run build
 # Validate OpenAPI 3.1.0 spec
 npm run openapi:validate
 
-# Backend Vitest suite against PostgreSQL + PostGIS + Redis (9 files, 72 tests)
+# Backend Vitest suite against PostgreSQL + PostGIS + Redis
 cd server && npm test
 
-# Full Playwright browser E2E suite against compiled server + Vite preview (6 suites)
+# Full Playwright browser E2E suite against compiled server + Vite preview
 npm run test:e2e
+
+# Flutter Farmer App Beta analysis & tests
+cd mobile/farmer_app && flutter pub get && flutter analyze && flutter test
 ```
 
-- **CI/CD**: `.github/workflows/ci.yml` spins up `postgis/postgis:16-3.4-alpine` and `redis:7-alpine` to run typechecks, builds, OpenAPI validation, migrations, Vitest, and Playwright E2E. `.github/workflows/deploy-staging.yml` handles ECR image push and ECS Fargate rollout.
+- **CI/CD**: `.github/workflows/ci.yml` spins up `postgis/postgis:16-3.4-alpine` and `redis:7-alpine` to run typechecks, builds, OpenAPI validation, migrations, Vitest, Playwright E2E, plus a dedicated `flutter-test` job. `.github/workflows/deploy-staging.yml` handles ECR image push and ECS Fargate rollout.
 - **Terraform (AWS Mumbai `ap-south-1`)**: See `infra/terraform/README.md` for VPC, Multi-AZ-ready RDS PostgreSQL 16 (PITR), encrypted ElastiCache Redis 7, S3/CloudFront, ECS Fargate, and CloudWatch alarms.
-- **Security Sign-off**: See `docs/phase1_security_checklist.md`.
+- **Documentation & Security Sign-off**: See `docs/phase2_onboarding_and_supply_guide.md` and `docs/phase1_security_checklist.md`.
