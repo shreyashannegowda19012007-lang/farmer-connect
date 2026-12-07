@@ -62,3 +62,7 @@ pnpm-debug.log*
 # Uploaded local media & KYC sandbox files
 uploads
 server/uploads
+
+# Mobile APKs & local build outputs
+dist-apks/
+*.apk

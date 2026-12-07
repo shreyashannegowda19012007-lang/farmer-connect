@@ -15,8 +15,8 @@ if (require.main === module) {
   const server = http.createServer(app);
   initSocketServer(server);
 
-  server.listen(ENV.PORT, () => {
-    logger.info({ port: ENV.PORT, env: ENV.NODE_ENV }, 'Farmer Connect server listening');
+  server.listen(ENV.PORT, '0.0.0.0', () => {
+    logger.info({ port: ENV.PORT, host: '0.0.0.0', env: ENV.NODE_ENV }, 'Farmer Connect server listening');
   });
 
   const shutdown = async (signal: string) => {
