@@ -1,39 +1,56 @@
 import { useState } from 'react';
+import { apiFetch } from '../lib/api';
 
-function getSimulatedResponse(query: string): string {
-  const q = query.toLowerCase();
-  if (q.includes('onion')) {
-    return 'Simulated Insight: Onion mandi wholesale prices are averaging ₹24–27/kg across Hubballi and Bengaluru with steady commercial demand.';
-  }
-  if (q.includes('potato')) {
-    return 'Simulated Insight: Potato Grade A lots are trading around ₹21–24/kg with low spoilage along cold-chain corridors.';
-  }
-  if (q.includes('escrow') || q.includes('payment') || q.includes('refund')) {
-    return 'Simulated Insight: Payments are captured into the simulated escrow ledger, held while in transit, and released by an Admin once marked DELIVERED (or refunded on cancellation).';
-  }
-  if (q.includes('route') || q.includes('transport') || q.includes('logistics') || q.includes('delivery')) {
-    return 'Simulated Insight: Kolar → Bengaluru shipments via NH44/NH75 consolidate well at FPO hubs to reduce deadhead transit distance.';
-  }
-  if (q.includes('quality') || q.includes('grade')) {
-    return 'Simulated Insight: Grade A produce (<3% defect tolerance) typically commands a 12–18% premium with institutional buyers.';
-  }
-  return `Simulated Insight for "${query}": Local Karnataka mandis show strong Grade A Tomato demand at ₹28–31/kg. Use Requirements & Matches to connect with verified counterparties.`;
+interface ChatLine {
+  id: string;
+  sender: 'USER' | 'ASSISTANT';
+  content: string;
 }
 
 export function ChatAssistant() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
-  const [chatHistory, setChatHistory] = useState<string[]>([]);
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
+  const [modeLabel, setModeLabel] = useState('GROUNDED FALLBACK');
+  const [loading, setLoading] = useState(false);
+  const [chatHistory, setChatHistory] = useState<ChatLine[]>([]);
 
-  const handleSendChat = () => {
-    if (!chatInput.trim()) return;
-    const q = chatInput.trim();
-    setChatInput('');
-    setChatHistory(prev => [
-      ...prev,
-      `User: ${q}`,
-      getSimulatedResponse(q)
-    ]);
+  const sendMessage = async (textOverride?: string) => {
+    const q = (textOverride ?? chatInput).trim();
+    if (!q || loading) return;
+    if (!textOverride) setChatInput('');
+
+    const tempUserId = `u-${Date.now()}`;
+    setChatHistory(prev => [...prev, { id: tempUserId, sender: 'USER', content: q }]);
+    setLoading(true);
+    try {
+      const res = await apiFetch('/ai/assistant/chat', {
+        method: 'POST',
+        data: { message: q, conversationId },
+      });
+      const payload = res.data;
+      if (payload?.conversationId) setConversationId(payload.conversationId);
+      setModeLabel(payload?.mode === 'LIVE_AI' ? `LIVE AI (${payload.provider})` : 'GROUNDED DB FALLBACK');
+      setChatHistory(prev => [
+        ...prev,
+        {
+          id: payload?.message?.id || `a-${Date.now()}`,
+          sender: 'ASSISTANT',
+          content: payload?.message?.content || 'Unable to fetch grounded assistant response.',
+        },
+      ]);
+    } catch (e: any) {
+      setChatHistory(prev => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          sender: 'ASSISTANT',
+          content: e?.message || 'Assistant temporarily unavailable.',
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -46,31 +63,51 @@ export function ChatAssistant() {
         aria-expanded={mobileChatOpen}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>✦ Farmer Connect Assistant (Simulation)</span>
+          <span>✦ Farmer Connect Assistant ({modeLabel})</span>
           <span className="mobile-only">{mobileChatOpen ? '▼' : '▲'}</span>
         </div>
       </button>
       <div className={`chatbody ${mobileChatOpen ? 'open' : ''}`}>
         <div className="bubble">
-          Ask about crop prices, escrow settlement, transport routes, or quality grading. (Simulated prototype responses only — no live AI or real transactions.)
+          Context-aware assistant scoped cleanly to your orders, listings, trips, and real market price guidance (PII-scrubbed).
         </div>
-        {chatHistory.map((msg, i) => (
-          <div key={`${i}-${msg.slice(0, 12)}`} className="bubble">
-            {msg}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+          {['My active orders', 'Tomato price trend', 'NH275 route tips'].map(chip => (
+            <button
+              key={chip}
+              type="button"
+              className="btn light"
+              style={{ fontSize: 11, padding: '3px 8px' }}
+              disabled={loading}
+              onClick={() => void sendMessage(chip)}
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
+        {chatHistory.map(msg => (
+          <div key={msg.id} className="bubble">
+            <b>{msg.sender === 'USER' ? 'You' : 'Assistant'}:</b> {msg.content}
           </div>
         ))}
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
           <input
             aria-label="Ask Farmer Connect Assistant"
-            placeholder="Ask about crops, routes, or escrow..."
+            placeholder="Ask about your orders, prices, or routes..."
             value={chatInput}
             onChange={e => setChatInput(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter') handleSendChat();
+              if (e.key === 'Enter') void sendMessage();
             }}
           />
-          <button type="button" className="btn" style={{ padding: '8px 12px' }} onClick={handleSendChat}>
-            Send
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '8px 12px' }}
+            disabled={loading}
+            onClick={() => void sendMessage()}
+          >
+            {loading ? '...' : 'Send'}
           </button>
         </div>
       </div>

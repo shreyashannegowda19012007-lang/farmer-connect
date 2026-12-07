@@ -29,6 +29,7 @@ class _CorridorSearchScreenState extends State<CorridorSearchScreen> {
   CorridorSearchResult? _result;
   bool _loading = true;
   bool _verifiedOnly = false;
+  String _sortBy = 'recommended';
   String? _error;
   final _cropCtrl = TextEditingController();
   final Map<String, String> _selectedSlots = {};
@@ -65,6 +66,7 @@ class _CorridorSearchScreenState extends State<CorridorSearchScreen> {
               tripId: trip.id,
               crop: _cropCtrl.text,
               verifiedOnly: _verifiedOnly,
+              sortBy: _sortBy,
             )
           : await widget.corridorRepository.searchAdHoc(
               originLat: 12.9716,
@@ -74,6 +76,7 @@ class _CorridorSearchScreenState extends State<CorridorSearchScreen> {
               corridorRadiusKm: 12,
               crop: _cropCtrl.text,
               verifiedOnly: _verifiedOnly,
+              sortBy: _sortBy,
             );
       if (!mounted) return;
       for (final p in res.produce) {
@@ -155,6 +158,25 @@ class _CorridorSearchScreenState extends State<CorridorSearchScreen> {
             _search();
           },
         ),
+        DropdownButtonFormField<String>(
+          key: const Key('corridor_sort_dropdown'),
+          initialValue: _sortBy,
+          decoration: const InputDecoration(labelText: 'Sort By', isDense: true),
+          items: const [
+            DropdownMenuItem(value: 'recommended', child: Text('Recommended (Composite)')),
+            DropdownMenuItem(value: 'detour', child: Text('Lowest Detour')),
+            DropdownMenuItem(value: 'price_asc', child: Text('Price Low to High')),
+            DropdownMenuItem(value: 'rating', child: Text('Highest Farmer Rating')),
+            DropdownMenuItem(value: 'freshness', child: Text('Freshest Harvest')),
+          ],
+          onChanged: (val) {
+            if (val != null) {
+              setState(() => _sortBy = val);
+              _search();
+            }
+          },
+        ),
+        const SizedBox(height: 8),
         if (_loading)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
         else if (_error != null)
@@ -191,6 +213,12 @@ class _CorridorSearchScreenState extends State<CorridorSearchScreen> {
                         Chip(label: Text('${p.distanceKm.toStringAsFixed(1)} km off-route')),
                         Chip(label: Text('~${p.detourMinutes} min detour')),
                         Chip(label: Text('ETA +${p.pickupEtaMinutesFromStart}m')),
+                        if (p.rankingScore != null)
+                          Chip(
+                            label: Text('Score ${p.rankingScore!.toStringAsFixed(1)}/100'),
+                            backgroundColor: const Color(0xFFE6F4EA),
+                          ),
+                        ...p.explanationTags.take(2).map((tag) => Chip(label: Text(tag))),
                       ],
                     ),
                     const SizedBox(height: 6),

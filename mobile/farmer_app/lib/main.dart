@@ -19,6 +19,7 @@ import 'features/trust_ops/notifications_screen.dart';
 import 'features/trust_ops/privacy_account_screen.dart';
 import 'features/trust_ops/support_screen.dart';
 import 'features/trust_ops/trust_ops_repository.dart';
+import 'features/ai/ai_insights_screen.dart';
 import 'l10n/app_strings.dart';
 
 void main() {
@@ -181,6 +182,16 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
                                     ),
                                   ),
                                   icon: const Icon(Icons.support_agent),
+                                ),
+                                IconButton(
+                                  key: const Key('ai_insights_nav_btn'),
+                                  tooltip: 'AI Price & Quality Insights',
+                                  onPressed: () => Navigator.of(appBarCtx).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => AiInsightsScreen(apiClient: _apiClient),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.auto_awesome),
                                 ),
                                 IconButton(
                                   key: const Key('privacy_nav_btn'),

@@ -13,6 +13,8 @@ import { prisma } from '../../infra/prisma';
 import { acquireLockWithWait, releaseLock } from '../../infra/redis';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
+import { forecastingService } from '../ai/forecasting/forecasting.service';
 import { EscrowService } from '../escrow/escrow.service';
 import { handoverService } from '../handover/handover.service';
 import { calculateOrderGrossPaise, calculatePolicyCancellationSplit } from '../payments/feeCalculator';
@@ -383,6 +385,19 @@ export class OrdersService {
       recipientId: updatedOrder.buyerId,
       message: `Order ${orderId} transitioned to ${nextStatus}`,
     });
+
+    if (nextStatus === OrderStatus.DELIVERED || nextStatus === OrderStatus.PICKED_UP) {
+      void analyticsService.trackEvent({
+        eventName: 'order_completed',
+        userId: actorId,
+        role: actorRole,
+        entityType: 'Order',
+        entityId: orderId,
+        properties: { status: nextStatus },
+        requestId: (req as any)?.id ? String((req as any).id) : null,
+      });
+      void forecastingService.recordCompletedOrderPricePoint(orderId);
+    }
 
     return updatedOrder;
   }

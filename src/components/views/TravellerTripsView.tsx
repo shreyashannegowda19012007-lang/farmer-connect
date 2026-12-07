@@ -46,6 +46,7 @@ export function TravellerTripsView({
   const [cropFilter, setCropFilter] = useState('');
   const [maxDetourFilter, setMaxDetourFilter] = useState('');
   const [verifiedOnlyFilter, setVerifiedOnlyFilter] = useState(false);
+  const [sortBy, setSortBy] = useState<'recommended' | 'detour' | 'price_asc' | 'rating' | 'freshness'>('recommended');
 
   const [loadingTrips, setLoadingTrips] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -72,7 +73,7 @@ export function TravellerTripsView({
   const searchCorridorForTrip = useCallback(
     async (
       trip: Trip,
-      overrides?: { crop?: string; maxDetourMinutes?: string; verifiedOnly?: boolean }
+      overrides?: { crop?: string; maxDetourMinutes?: string; verifiedOnly?: boolean; sortBy?: string }
     ) => {
       setSearching(true);
       setErrorMsg('');
@@ -82,10 +83,12 @@ export function TravellerTripsView({
         const cropVal = (overrides?.crop ?? cropFilter).trim();
         const detourVal = (overrides?.maxDetourMinutes ?? maxDetourFilter).trim();
         const verifiedVal = overrides?.verifiedOnly ?? verifiedOnlyFilter;
+        const sortVal = overrides?.sortBy ?? sortBy;
 
         if (cropVal) params.set('crop', cropVal);
         if (detourVal) params.set('maxDetourMinutes', detourVal);
         if (verifiedVal) params.set('verifiedOnly', 'true');
+        if (sortVal) params.set('sortBy', sortVal);
 
         const qs = params.toString();
         const res = await apiFetch(
@@ -112,7 +115,7 @@ export function TravellerTripsView({
         setSearching(false);
       }
     },
-    [cropFilter, maxDetourFilter, verifiedOnlyFilter]
+    [cropFilter, maxDetourFilter, verifiedOnlyFilter, sortBy]
   );
 
   useEffect(() => {
@@ -416,6 +419,23 @@ export function TravellerTripsView({
               />
               Verified Farmers Only
             </label>
+            <select
+              id="corridor-sort-select"
+              aria-label="Sort corridor produce"
+              value={sortBy}
+              onChange={e => {
+                const next = e.target.value as any;
+                setSortBy(next);
+                void searchCorridorForTrip(selectedTrip, { sortBy: next });
+              }}
+              style={{ maxWidth: 185 }}
+            >
+              <option value="recommended">Sort: Recommended</option>
+              <option value="detour">Sort: Lowest Detour</option>
+              <option value="price_asc">Sort: Price Low-High</option>
+              <option value="rating">Sort: Highest Rating</option>
+              <option value="freshness">Sort: Freshest Harvest</option>
+            </select>
             <button
               type="button"
               className="btn light"
@@ -463,7 +483,19 @@ export function TravellerTripsView({
                           </span>
                         )}
                         <span className="badge orange">+{item.detourMinutes} min detour</span>
+                        {typeof item.rankingScore === 'number' && (
+                          <span className="badge green" data-testid="corridor-ranking-score">
+                            Score {item.rankingScore}/100
+                          </span>
+                        )}
                       </div>
+                      {item.explanationTags && item.explanationTags.length > 0 && (
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
+                          {item.explanationTags.map(tag => (
+                            <span key={tag} className="badge" style={{ fontSize: 10 }}>{tag}</span>
+                          ))}
+                        </div>
+                      )}
                       <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
                         <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                         {item.pickupPointName || item.location} · {item.distanceKm.toFixed(1)} km from highway

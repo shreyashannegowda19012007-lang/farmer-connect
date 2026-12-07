@@ -11,7 +11,10 @@ import 'package:traveller_app/core/token_storage.dart';
 import 'package:traveller_app/features/trust_ops/privacy_account_screen.dart';
 import 'package:traveller_app/features/bookings_handover/bookings_handover_screen.dart';
 import 'package:traveller_app/features/bookings_handover/bookings_repository.dart';
+import 'package:traveller_app/features/cart_booking/cart_repository.dart';
 import 'package:traveller_app/features/corridor_search/corridor_repository.dart';
+import 'package:traveller_app/features/corridor_search/corridor_search_screen.dart';
+import 'package:traveller_app/features/trust_ops/assistant_screen.dart';
 import 'package:traveller_app/features/trust_ops/notifications_screen.dart';
 import 'package:traveller_app/features/trust_ops/order_chat_screen.dart';
 import 'package:traveller_app/features/trust_ops/support_screen.dart';
@@ -674,6 +677,98 @@ void main() {
       await tester.tap(find.byKey(const Key('confirm_delete_account_btn')));
       await tester.pumpAndSettle();
       expect(accountDeletedCallbackCalled, isTrue);
+    });
+  });
+
+  group('Phase 7: Corridor Composite Ranking & Grounded Assistant', () {
+    testWidgets('CorridorSearchScreen shows composite rankingScore, tags & passes sortBy + AssistantScreen responds grounded', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt-t-p7', refreshToken: 'rt-t-p7'));
+      String? lastSortBy;
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/geo/corridor-search' && opts.method == 'POST') {
+          lastSortBy = (opts.data as Map<String, dynamic>?)?['sortBy']?.toString();
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'route': {'provider': 'mock', 'isSimulation': true},
+              'produce': [
+                {
+                  'id': 'prod-r1',
+                  'crop': 'Tomato',
+                  'unit': 'KG',
+                  'expectedPrice': 26,
+                  'availableNowQty': 35,
+                  'minOrderQty': 2,
+                  'location': 'Channapatna NH275',
+                  'supplierName': 'Verified Farmer',
+                  'supplierVerified': true,
+                  'distanceKm': 1.8,
+                  'detourMinutes': 4,
+                  'pickupEtaMinutesFromStart': 22,
+                  'rankingScore': 93.5,
+                  'explanationTags': ['Verified KYC', 'Fresh Harvest'],
+                  'pickupSlots': [],
+                },
+              ],
+            },
+          });
+        }
+        if (opts.path == '/ai/assistant/chat' && opts.method == 'POST') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'conversationId': 'conv-t7',
+              'mode': 'FALLBACK_SIMULATION',
+              'message': {
+                'id': 'm-t7',
+                'content': 'Your active order #11223344 (Tomato 5kg) is CONFIRMED.',
+              },
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CorridorSearchScreen(
+              corridorRepository: CorridorRepository(apiClient: api),
+              cartRepository: CartRepository(apiClient: api),
+              localeController: AppLocaleController(),
+              onAddedToCart: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(lastSortBy, 'recommended');
+      expect(find.text('Score 93.5/100'), findsOneWidget);
+      expect(find.text('Fresh Harvest'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('corridor_sort_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Price Low to High').last);
+      await tester.pumpAndSettle();
+      expect(lastSortBy, 'price_asc');
+
+      // Now verify Grounded Assistant screen
+      await tester.pumpWidget(MaterialApp(home: AssistantScreen(apiClient: api)));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('assistant_input')), 'My active orders');
+      await tester.tap(find.byKey(const Key('assistant_send_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#11223344'), findsOneWidget);
+      expect(find.text('GROUNDED DB FALLBACK'), findsOneWidget);
     });
   });
 }

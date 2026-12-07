@@ -503,8 +503,8 @@ describe('Comprehensive Workflows, Security & Edge Cases', () => {
         .get('/api/matches')
         .set('Authorization', `Bearer ${buyer2Token}`);
       expect(matchRes.status).toBe(200);
-      expect(matchRes.body.data.matchingType).toBe('SIMULATED_DETERMINISTIC_PROTOTYPE');
-      expect(matchRes.body.message).toContain('Prototype');
+      expect(matchRes.body.data.matchingType).toBe('MULTI_FACTOR_RANKING_ENGINE');
+      expect(matchRes.body.message).toContain('Multi-factor ranked');
     });
   });
 });

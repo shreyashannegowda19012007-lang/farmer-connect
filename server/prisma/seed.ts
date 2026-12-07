@@ -1188,6 +1188,94 @@ async function main() {
     });
   }
 
+  // Phase 7: Seed 60 days of Karnataka regional MarketPricePoint time-series
+  const existingPriceCount = await prisma.marketPricePoint.count({
+    where: { source: 'SEEDED_HISTORY' },
+  });
+  if (existingPriceCount === 0) {
+    const cropBaselines: Array<{
+      crop: string;
+      basePaise: number;
+      trendPerDayPaise: number;
+      baseVolKg: number;
+    }> = [
+      { crop: 'Tomato', basePaise: 2600, trendPerDayPaise: 8, baseVolKg: 420 },
+      { crop: 'Onion', basePaise: 2450, trendPerDayPaise: 5, baseVolKg: 540 },
+      { crop: 'Potato', basePaise: 2150, trendPerDayPaise: 4, baseVolKg: 610 },
+      { crop: 'Mango', basePaise: 7800, trendPerDayPaise: 12, baseVolKg: 280 },
+      { crop: 'Guava', basePaise: 4400, trendPerDayPaise: 6, baseVolKg: 210 },
+      { crop: 'Papaya', basePaise: 3100, trendPerDayPaise: 5, baseVolKg: 240 },
+      { crop: 'Watermelon', basePaise: 1950, trendPerDayPaise: 4, baseVolKg: 460 },
+    ];
+    const regionMultipliers: Array<{ region: string; mult: number; corridor: string | null }> = [
+      { region: 'Bengaluru', mult: 1.08, corridor: 'BLR_MYS_NH275' },
+      { region: 'Mandya', mult: 0.96, corridor: 'BLR_MYS_NH275' },
+      { region: 'Mysuru', mult: 1.02, corridor: 'BLR_MYS_NH275' },
+      { region: 'Hubballi', mult: 0.94, corridor: null },
+    ];
+
+    const priceRows: Array<{
+      crop: string;
+      grade: string;
+      region: string;
+      corridorCode: string | null;
+      pricePaisePerKg: number;
+      volumeKg: number;
+      source: string;
+      recordedDate: Date;
+    }> = [];
+
+    for (let d = 59; d >= 0; d--) {
+      const recDate = new Date(todayMidnightUtc.getTime() - d * 86400_000);
+      const dayIndex = 59 - d;
+      const dow = recDate.getUTCDay();
+      const weekendBoost = dow === 0 || dow === 6 ? 1.14 : dow === 5 ? 1.07 : 1.0;
+
+      for (const cb of cropBaselines) {
+        const wave = Math.sin((dayIndex * Math.PI) / 7) * 0.04;
+        for (const reg of regionMultipliers) {
+          const price = Math.round(
+            (cb.basePaise + cb.trendPerDayPaise * dayIndex) * reg.mult * (1 + wave)
+          );
+          const vol = Math.round(cb.baseVolKg * weekendBoost * (1 + Math.cos(dayIndex / 5) * 0.08));
+          priceRows.push({
+            crop: cb.crop,
+            grade: 'A',
+            region: reg.region,
+            corridorCode: reg.corridor,
+            pricePaisePerKg: Math.max(500, price),
+            volumeKg: Math.max(50, vol),
+            source: 'SEEDED_HISTORY',
+            recordedDate: recDate,
+          });
+        }
+      }
+    }
+
+    await prisma.marketPricePoint.createMany({ data: priceRows });
+  }
+
+  // Phase 7: Backfill baseline funnel AnalyticsEvent rows for telemetry dashboards
+  const baselineEventsCount = await prisma.analyticsEvent.count({
+    where: { eventName: { in: ['signup_completed', 'trip_created', 'payment_captured', 'handover_completed'] } },
+  });
+  if (baselineEventsCount === 0) {
+    const baselineEvents = [
+      { eventName: 'signup_completed', role: 'FARMER' as const, userId: farmer.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'kyc_submitted', role: 'FARMER' as const, userId: farmer.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'kyc_approved', role: 'FARMER' as const, userId: farmer.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'produce_listed', role: 'FARMER' as const, userId: farmer.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'order_completed', role: 'FARMER' as const, userId: farmer.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'trip_created', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'corridor_searched', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'cart_reserved', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'booking_checked_out', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'payment_captured', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
+      { eventName: 'handover_completed', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
+    ];
+    await prisma.analyticsEvent.createMany({ data: baselineEvents });
+  }
+
   console.log('Seed completed successfully!');
 }
 

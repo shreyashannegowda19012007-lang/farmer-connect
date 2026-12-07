@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Role, Requirement, MatchItem } from '../../types';
 
 export function MatchesView({
@@ -17,6 +17,7 @@ export function MatchesView({
   onPurchaseMatch: (produceId: string, requirementId: string, quantity: number) => void;
 }) {
   const isRequirementView = role === 'BUYER' || role === 'ADMIN';
+  const [sortBy, setSortBy] = useState<'recommended' | 'price_asc' | 'rating' | 'freshness'>('recommended');
 
   return (
     <section className={role === 'BUYER' ? 'grid2' : undefined}>
@@ -29,14 +30,29 @@ export function MatchesView({
                 ? 'Platform Requirement Matches'
                 : 'Market Demand for Your Crops'}
           </h3>
-          <span className="demo">DETERMINISTIC PROTOTYPE MATCHING</span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            {isRequirementView && (
+              <select
+                aria-label="Sort matched produce"
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as any)}
+                style={{ fontSize: 12, padding: '4px 8px' }}
+              >
+                <option value="recommended">Sort: Recommended</option>
+                <option value="price_asc">Sort: Price Low-High</option>
+                <option value="rating">Sort: Highest Rating</option>
+                <option value="freshness">Sort: Freshest Harvest</option>
+              </select>
+            )}
+            <span className="badge green">MULTI-FACTOR RANKING ENGINE</span>
+          </div>
         </div>
         <p className="muted">
           {role === 'BUYER'
-            ? 'Deterministic prototype matching (case-insensitive crop & normalized quality grade) pairing your open requirements with available produce.'
+            ? 'Weighted multi-factor ranking (distance, harvest freshness, Bayesian verified rating & market price fit) pairing your requirements with produce.'
             : role === 'ADMIN'
-              ? 'Deterministic prototype matching pairing all open buyer requirements against available supplier produce.'
-              : 'Deterministic prototype matching pairing open commercial buyer requirements against your available crops.'}
+              ? 'Multi-factor ranking engine scoring all open buyer requirements against verified supplier produce.'
+              : 'Multi-factor ranking pairing open commercial buyer requirements against your available crops.'}
         </p>
 
         {matches.length === 0 ? (
@@ -61,7 +77,14 @@ export function MatchesView({
 
               {isRequirementView ? (
                 m.matchedProduce && m.matchedProduce.length > 0 ? (
-                  m.matchedProduce.map(p => {
+                  [...m.matchedProduce]
+                    .sort((a, b) => {
+                      if (sortBy === 'price_asc') return a.price - b.price;
+                      if (sortBy === 'rating') return (b.supplierRating ?? 0) - (a.supplierRating ?? 0);
+                      if (sortBy === 'freshness') return (b.scoreBreakdown?.freshnessScore ?? 0) - (a.scoreBreakdown?.freshnessScore ?? 0);
+                      return (b.rankingScore ?? 0) - (a.rankingScore ?? 0);
+                    })
+                    .map(p => {
                     const orderQty = Math.min(m.requestedQuantity || 0, p.availableQuantity);
                     return (
                       <div
@@ -79,8 +102,21 @@ export function MatchesView({
                         }}
                       >
                         <div>
-                          <b>{p.supplierName}</b> ({p.location})<br />
+                          <b>{p.supplierName}</b> ({p.location})
+                          {typeof p.rankingScore === 'number' && (
+                            <span className="badge green" style={{ marginLeft: 8, fontSize: 11 }}>
+                              Score {p.rankingScore}/100
+                            </span>
+                          )}
+                          <br />
                           <span className="muted">{p.availableQuantity} kg available · ₹{p.price}/kg</span>
+                          {p.explanationTags && p.explanationTags.length > 0 && (
+                            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
+                              {p.explanationTags.map(tag => (
+                                <span key={tag} className="badge" style={{ fontSize: 10 }}>{tag}</span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         {role === 'BUYER' && m.requirementId && orderQty > 0 && (
                           <button
@@ -117,10 +153,14 @@ export function MatchesView({
                       }}
                     >
                       <div>
-                        <b>Buyer: {r.buyerName}</b><br />
+                        <b>Buyer: {r.buyerName}</b>
+                        {typeof r.rankingScore === 'number' && (
+                          <span className="badge green" style={{ marginLeft: 8, fontSize: 11 }}>Score {r.rankingScore}/100</span>
+                        )}
+                        <br />
                         <span className="muted">Demands: {r.requestedQuantity} kg to {r.deliveryLocation}</span>
                       </div>
-                      <span className="badge green">Deterministic Match</span>
+                      <span className="badge green">Ranked Match</span>
                     </div>
                   ))
                 ) : (

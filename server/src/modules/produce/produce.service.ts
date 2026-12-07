@@ -10,6 +10,7 @@ import {
 import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { slotsService } from '../bookings/slots.service';
 import { geoService } from '../geo/geo.service';
 import { applyProduceFilters, ProduceFilters } from './produce.validators';
@@ -192,6 +193,16 @@ export class ProduceService {
         managedByFpoId,
       },
       req,
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'produce_listed',
+      userId: actorId,
+      role: actorRole,
+      entityType: 'Produce',
+      entityId: produce.id,
+      properties: { crop: produce.crop, quantity: produce.quantity, unit: produce.unit },
+      requestId: (req as any)?.id ? String((req as any).id) : null,
     });
 
     return produce;

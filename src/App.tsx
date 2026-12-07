@@ -36,6 +36,7 @@ import { InvoicesAndPayoutsView } from './components/views/InvoicesAndPayoutsVie
 import { SupportView } from './components/views/SupportView';
 import { AdminOpsConsoleView } from './components/views/AdminOpsConsoleView';
 import { AdminPilotView } from './components/views/AdminPilotView';
+import { AdminAnalyticsView } from './components/views/AdminAnalyticsView';
 import { PrivacyAccountView } from './components/views/PrivacyAccountView';
 import { NotificationBell } from './components/NotificationBell';
 
@@ -93,6 +94,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.adminKyc', label: 'Farmer KYC Queue', path: '/admin/kyc' },
     { key: 'nav.adminOps', label: 'Operations Console', path: '/admin/ops' },
     { key: 'nav.adminPilot', label: 'Pilot Launch Command', path: '/admin/pilot' },
+    { key: 'nav.adminAnalytics', label: 'AI & Data Analytics', path: '/admin/analytics' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.adminForecast', label: 'Demand & Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
@@ -123,6 +125,7 @@ const icons: Record<string, typeof Box> = {
   '/admin/settlements': Landmark,
   '/admin/ops': ShieldAlert,
   '/admin/pilot': Rocket,
+  '/admin/analytics': BarChart3,
   '/account/privacy': Lock,
   '/support': LifeBuoy,
   '/invoices': FileText,
@@ -801,6 +804,14 @@ function DashboardShell({
             element={
               <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
                 <AdminPilotView />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/admin/analytics"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <AdminAnalyticsView />
               </RoleRoute>
             }
           />

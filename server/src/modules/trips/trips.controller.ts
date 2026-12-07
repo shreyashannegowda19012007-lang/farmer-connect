@@ -188,10 +188,13 @@ export class TripsController {
         return res.status(400).json({ success: false, message: 'Invalid maxDetourMinutes filter' });
       }
 
+      const sortBy = typeof req.query.sortBy === 'string' ? (req.query.sortBy as any) : 'recommended';
+
       const data = await tripsService.getTripCorridorProduce(tripId, req.user!.id, req.user!.role, {
         crop,
         verifiedOnly,
         maxDetourMinutes,
+        sortBy,
       });
       return res.json({ success: true, data });
     } catch (error: any) {

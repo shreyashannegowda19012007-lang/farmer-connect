@@ -289,6 +289,16 @@ export interface CorridorProduceItem {
   supplierName: string;
   supplierLocation?: string | null;
   supplierVerified: boolean;
+  supplierRating?: number;
+  supplierRatingCount?: number;
+  rankingScore?: number;
+  scoreBreakdown?: {
+    distanceDetourScore: number;
+    freshnessScore: number;
+    trustRatingScore: number;
+    priceFitScore: number;
+  };
+  explanationTags?: string[];
   pickupSlots?: PickupSlot[];
   photos?: ProducePhoto[];
 }
@@ -559,13 +569,26 @@ export interface MatchItem {
     buyerName: string;
     deliveryLocation: string;
     requestedQuantity: number;
+    rankingScore?: number;
+    explanationTags?: string[];
   }[];
   matchedProduce?: {
     produceId: string;
     supplierName: string;
+    supplierVerified?: boolean;
+    supplierRating?: number;
+    supplierRatingCount?: number;
     location: string;
     availableQuantity: number;
     price: number;
+    rankingScore?: number;
+    scoreBreakdown?: {
+      distanceDetourScore: number;
+      freshnessScore: number;
+      trustRatingScore: number;
+      priceFitScore: number;
+    };
+    explanationTags?: string[];
   }[];
 }
 
@@ -897,4 +920,131 @@ export interface PilotKpiDashboardData {
   };
   snapshots: PilotSnapshotItem[];
 }
+
+export type AiExecutionMode = 'LIVE_AI' | 'STATISTICAL_MODEL' | 'FALLBACK_SIMULATION';
+
+export interface QualityAssessmentItem {
+  id: string;
+  cropHint?: string | null;
+  predictedCrop: string;
+  predictedGrade: string;
+  freshnessScore: number;
+  defectTags: string[];
+  confidenceScore: number;
+  source: string;
+  mode: AiExecutionMode;
+  provider: string;
+  modelVersion: string;
+  latencyMs: number;
+  groundTruthGrade?: string | null;
+  imageUrl?: string | null;
+  createdAt: string;
+}
+
+export interface PriceGuidanceData {
+  crop: string;
+  grade: string;
+  region: string;
+  mode: AiExecutionMode;
+  provider: string;
+  modelVersion: string;
+  sampleCount: number;
+  confidenceScore: number;
+  metrics: {
+    currentPricePaise: number;
+    movingAvg7dPaise: number;
+    movingAvg30dPaise: number;
+    projected7dPaise: number;
+    trendDeltaPct: number;
+    recommendation: string;
+    iqrBandPaise: {
+      min: number;
+      recommended: number;
+      max: number;
+    };
+  };
+  historySeries: Array<{ date: string; actualPaise: number; ma7Paise: number }>;
+  forecastSeries: Array<{ date: string; predictedPaise: number; lowerPaise: number; upperPaise: number }>;
+  disclosure: string;
+}
+
+export interface DemandForecastData {
+  crop: string;
+  corridorCode: string;
+  horizonDays: number;
+  mode: AiExecutionMode;
+  provider: string;
+  modelVersion: string;
+  sampleCount: number;
+  summary: {
+    avgDailyDemandKg: number;
+    predictedHorizonDemandKg: number;
+    currentSupplyKg: number;
+    openRequirementKg: number;
+    supplyGapKg: number;
+    recommendedListingWindow: string;
+  };
+  factors: Array<{ name: string; weight: string; detail: string }>;
+  dailyForecast: Array<{
+    date: string;
+    dayOfWeek: string;
+    predictedDemandKg: number;
+    seasonalFactor: number;
+  }>;
+  disclosure: string;
+}
+
+export interface UserRecommendationItem {
+  id: string;
+  type: 'CROP_LISTING_PRICE' | 'DEMAND_OPPORTUNITY' | 'CORRIDOR_PRODUCE' | 'REORDER_SUGGESTION';
+  title: string;
+  body: string;
+  entityType?: string | null;
+  entityId?: string | null;
+  score: number;
+  reasonTags: string[];
+  createdAt: string;
+}
+
+export interface AiModelEvaluationItem {
+  id: string;
+  featureName: string;
+  modelVersion: string;
+  mode: AiExecutionMode;
+  sampleCount: number;
+  primaryMetricName: string;
+  primaryMetricValue: number;
+  targetThreshold: number;
+  passedTarget: boolean;
+  details: Record<string, unknown>;
+  evaluatedAt: string;
+}
+
+export interface AdminAnalyticsOverview {
+  windowDays: number;
+  totalEvents: number;
+  activeUsers: { dau: number; wau: number; mau: number };
+  ordersCount: number;
+  completedOrdersCount: number;
+  grossGmvPaise: number;
+  netGmvPaise: number;
+  cohortRetention: {
+    uniqueBuyers: number;
+    repeatBuyers: number;
+    repeatBuyerRatePct: number;
+    verifiedFarmers: number;
+    activeVerifiedFarmers: number;
+    verifiedFarmerRetentionPct: number;
+  };
+  latestAiEvaluations: AiModelEvaluationItem[];
+}
+
+export interface AnalyticsFunnelStep {
+  step: string;
+  label: string;
+  count: number;
+  stepConversionPct: number;
+  overallConversionPct: number;
+}
+
 

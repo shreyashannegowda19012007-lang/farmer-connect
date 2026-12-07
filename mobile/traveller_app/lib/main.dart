@@ -20,6 +20,7 @@ import 'features/trust_ops/notifications_screen.dart';
 import 'features/trust_ops/privacy_account_screen.dart';
 import 'features/trust_ops/support_screen.dart';
 import 'features/trust_ops/trust_ops_repository.dart';
+import 'features/trust_ops/assistant_screen.dart';
 import 'l10n/app_strings.dart';
 
 void main() {
@@ -179,6 +180,16 @@ class _TravellerConnectAppState extends State<TravellerConnectApp> {
                                     ),
                                   ),
                                   icon: const Icon(Icons.support_agent),
+                                ),
+                                IconButton(
+                                  key: const Key('assistant_nav_btn'),
+                                  tooltip: 'Corridor AI Assistant',
+                                  onPressed: () => Navigator.of(appBarCtx).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => AssistantScreen(apiClient: _api),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.auto_awesome),
                                 ),
                                 IconButton(
                                   key: const Key('privacy_nav_btn'),

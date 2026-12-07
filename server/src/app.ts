@@ -57,6 +57,8 @@ import {
 import { adminSupportRouter, supportRouter } from './modules/support/support.routes';
 import adminOpsRoutes from './modules/admin/adminOps.routes';
 import { adminPilotRouter, analyticsRouter, publicPilotRouter } from './modules/pilot/pilot.routes';
+import { adminAnalyticsRouter } from './modules/analytics/adminAnalytics.routes';
+import { adminAiRouter, aiRouter, recommendationsRouter } from './modules/ai/ai.routes';
 import { pilotKpiService } from './modules/pilot/pilotKpi.service';
 import webhooksRoutes from './modules/webhooks/webhooks.routes';
 import {
@@ -157,6 +159,8 @@ export function createApp() {
   app.use('/api/legal', legalRouter);
   app.use('/api/pilot', publicPilotRouter);
   app.use('/api/analytics', analyticsRouter);
+  app.use('/api/ai', aiRouter);
+  app.use('/api/recommendations', recommendationsRouter);
   app.use('/api/produce', produceRoutes);
   app.use('/api/requirements', requirementRoutes);
   app.use('/api/orders', handoverRoutes);
@@ -184,6 +188,8 @@ export function createApp() {
   app.use('/api/admin/disputes', adminDisputesRouter);
   app.use('/api/admin/support', adminSupportRouter);
   app.use('/api/admin/pilot', adminPilotRouter);
+  app.use('/api/admin/analytics', adminAnalyticsRouter);
+  app.use('/api/admin/ai', adminAiRouter);
   app.use('/api/admin', adminSettlementsRouter);
   app.use('/api/admin', adminTrustRouter);
   app.use('/api/admin', adminOpsRoutes);

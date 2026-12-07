@@ -1,5 +1,8 @@
-import { ShieldCheck } from 'lucide-react';
-import { Role, Produce, Requirement, Order, EscrowEntry, MatchItem, VerificationStatus } from '../../types';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ShieldCheck, Sparkles, X } from 'lucide-react';
+import { apiFetch } from '../../lib/api';
+import { Role, Produce, Requirement, Order, EscrowEntry, MatchItem, VerificationStatus, UserRecommendationItem } from '../../types';
 import { KPI } from '../KPI';
 import { Chart } from '../Chart';
 
@@ -24,6 +27,38 @@ export function DashboardView({
   escrowEntries: EscrowEntry[];
   onOpenOnboarding?: () => void;
 }) {
+  const navigate = useNavigate();
+  const [recommendations, setRecommendations] = useState<UserRecommendationItem[]>([]);
+
+  const loadRecommendations = useCallback(async () => {
+    if (role === 'ADMIN') return;
+    try {
+      const res = await apiFetch('/recommendations/mine');
+      setRecommendations(res.data?.recommendations || []);
+    } catch {
+      // Non-fatal recommendations read
+    }
+  }, [role]);
+
+  useEffect(() => {
+    void loadRecommendations();
+  }, [loadRecommendations]);
+
+  const handleDismissReco = async (id: string) => {
+    setRecommendations(prev => prev.filter(r => r.id !== id));
+    await apiFetch(`/recommendations/${id}/dismiss`, { method: 'POST' }).catch(() => {});
+  };
+
+  const handleExploreReco = async (rec: UserRecommendationItem) => {
+    await apiFetch(`/recommendations/${rec.id}/click`, { method: 'POST' }).catch(() => {});
+    if (role === 'FARMER' || role === 'FPO') {
+      navigate(rec.type === 'CROP_LISTING_PRICE' ? '/price' : '/forecast');
+    } else if (role === 'TRAVELLER') {
+      navigate('/trips');
+    } else {
+      navigate('/find-produce');
+    }
+  };
   return (
     <>
       {(role === 'FARMER' || role === 'FPO') && verificationStatus !== 'VERIFIED' && onOpenOnboarding && (
@@ -105,6 +140,54 @@ export function DashboardView({
           </>
         )}
       </div>
+
+      {role !== 'ADMIN' && recommendations.length > 0 && (
+        <div className="panel" style={{ marginTop: 18 }} data-testid="recommendations-strip">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Sparkles size={17} /> Personalized Recommendations
+            </h3>
+            <span className="badge green">TAILORED FOR {role}</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+            {recommendations.map(rec => (
+              <div
+                key={rec.id}
+                style={{ border: '1px solid #d9e6dc', borderRadius: 8, padding: 12, background: '#f8fbf9', display: 'flex', flexDirection: 'column', gap: 6 }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                  <b style={{ fontSize: 14 }}>{rec.title}</b>
+                  <button
+                    type="button"
+                    aria-label="Dismiss recommendation"
+                    className="btn light"
+                    style={{ padding: '2px 6px', fontSize: 11 }}
+                    onClick={() => void handleDismissReco(rec.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                <p className="muted" style={{ margin: 0, fontSize: 12 }}>{rec.body}</p>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, flexWrap: 'wrap', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {(rec.reasonTags || []).slice(0, 2).map(tag => (
+                      <span key={tag} className="badge" style={{ fontSize: 10 }}>{tag}</span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '4px 10px', fontSize: 11 }}
+                    onClick={() => void handleExploreReco(rec)}
+                  >
+                    Explore
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid2" style={{ marginTop: 18 }}>
         <section className="card ai">

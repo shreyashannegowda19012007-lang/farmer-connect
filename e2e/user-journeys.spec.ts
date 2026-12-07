@@ -271,33 +271,36 @@ test.describe.serial('Farmer Connect Specification E2E Verification Suites', () 
     await page.locator('.modal-box').getByRole('button', { name: 'Cancel' }).click();
     expectedStatus = null;
 
-    // QualityView: empty error -> upload -> analyze -> clear file resets state
+    // QualityView: empty error -> upload real PNG -> analyze -> clear file resets state
     await page.locator('aside.sidebar nav button', { hasText: 'Quality Check' }).click();
     await expect(page).toHaveURL(/\/quality$/);
-    await expect(page.getByText('PROTOTYPE · SIMULATED AI')).toBeVisible();
+    await expect(page.getByText('IMAGE ANALYSIS FALLBACK · SIMULATED AI')).toBeVisible();
     await page.getByRole('button', { name: 'Analyze Produce' }).click();
     await expect(page.locator('.alert-box.error')).toContainText('Please choose an image file first.');
     await page.setInputFiles('#quality-file-input', {
       name: 'tomato-sample.png',
       mimeType: 'image/png',
-      buffer: Buffer.from('fake-png-content'),
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        'base64'
+      ),
     });
     await page.getByRole('button', { name: 'Analyze Produce' }).click();
-    await expect(page.getByText('AI COMPUTER VISION REPORT (SIMULATION)')).toBeVisible();
+    await expect(page.getByTestId('quality-report-card')).toContainText('AI VISION REPORT (FALLBACK SIMULATION)');
     await page.getByRole('button', { name: 'Clear File' }).click();
-    await expect(page.getByText('AI COMPUTER VISION REPORT (SIMULATION)')).toHaveCount(0);
+    await expect(page.getByTestId('quality-report-card')).toHaveCount(0);
 
-    // PriceView & ForecastView simulation labels + ChatAssistant
+    // PriceView & ForecastView live statistical model badges + Grounded ChatAssistant
     await page.locator('aside.sidebar nav button', { hasText: 'Price Intelligence' }).click();
-    await expect(page.getByText('PROTOTYPE · SIMULATED DATA')).toBeVisible();
-    await expect(page.getByText('Price Recommendation (Simulation)')).toBeVisible();
+    await expect(page.getByTestId('price-mode-badge')).toContainText('STATISTICAL MODEL');
+    await expect(page.getByTestId('price-rec-eyebrow')).toContainText('Statistical Price Guidance');
 
     await page.locator('aside.sidebar nav button', { hasText: 'AI Forecast' }).click();
-    await expect(page.getByText('PROTOTYPE · SIMULATED DATA')).toBeVisible();
+    await expect(page.getByTestId('forecast-mode-badge')).toContainText('STATISTICAL MODEL');
 
     await page.getByLabel('Ask Farmer Connect Assistant').fill('escrow settlement');
     await page.locator('.chatbody').getByRole('button', { name: 'Send' }).click();
-    await expect(page.locator('.chatbody')).toContainText('Simulated Insight: Payments are captured into the simulated escrow ledger');
+    await expect(page.locator('.chatbody')).toContainText(/Escrow|orders/i);
     await logout(page);
 
     // FPO login + views + Potato listing creation
@@ -366,7 +369,7 @@ test.describe.serial('Farmer Connect Specification E2E Verification Suites', () 
 
     await page.locator('aside.sidebar nav button', { hasText: 'Requirements & Matches' }).click();
     await expect(page).toHaveURL(/\/matches$/);
-    await expect(page.getByText('DETERMINISTIC PROTOTYPE MATCHING', { exact: true })).toBeVisible();
+    await expect(page.getByText('MULTI-FACTOR RANKING ENGINE', { exact: true })).toBeVisible();
 
     await page.selectOption('select[name="crop"]', 'Carrot');
     await page.fill('input[name="qty"]', '40');
@@ -629,7 +632,7 @@ test.describe.serial('Farmer Connect Specification E2E Verification Suites', () 
     await expect(page.getByText('Manual order status progression')).toBeVisible();
 
     await page.locator('aside.sidebar nav button', { hasText: 'Matches' }).click();
-    await expect(page.getByText('DETERMINISTIC PROTOTYPE MATCHING', { exact: true })).toBeVisible();
+    await expect(page.getByText('MULTI-FACTOR RANKING ENGINE', { exact: true })).toBeVisible();
 
     await page.locator('aside.sidebar nav button', { hasText: 'Escrow Ledger' }).click();
     await expect(page.getByText('SIMULATION ONLY · NO REAL FUNDS')).toBeVisible();

@@ -1,6 +1,7 @@
 import { ListingTier, Prisma, ProduceUnit } from '@prisma/client';
 import { prisma } from '../../infra/prisma';
 import { getCachedCorridorRoute, getCachedDetourEstimate } from '../trips/providers/directionsFactory';
+import { rankingService, RankingSortOption, ScoreBreakdown } from '../ai/ranking/ranking.service';
 import { isValidCoordinates, normalizeCrop, normalizeGrade } from '../../utils/validation';
 
 export interface CorridorProduceResult extends NearbyProduceRow {
@@ -12,6 +13,11 @@ export interface CorridorProduceResult extends NearbyProduceRow {
   pickupEtaMinutesFromStart: number;
   estimatedPickupTime: string | null;
   pickupInstructions: string | null;
+  supplierRating: number;
+  supplierRatingCount: number;
+  rankingScore: number;
+  scoreBreakdown: ScoreBreakdown;
+  explanationTags: string[];
   photos: Array<{ id: string; publicUrl: string; thumbnailUrl: string | null; isPrimary: boolean }>;
   pickupSlots: Array<{
     id: string;
@@ -149,6 +155,8 @@ export class GeoService {
         u."name" AS "supplierName",
         u."location" AS "supplierLocation",
         (u."verificationStatus" = 'VERIFIED'::"VerificationStatus") AS "supplierVerified",
+        u."averageRating" AS "supplierRating",
+        u."ratingCount" AS "supplierRatingCount",
         (
           SELECT pp."thumbnailUrl"
           FROM "ProducePhoto" pp
@@ -234,6 +242,8 @@ export class GeoService {
         u."name" AS "supplierName",
         u."location" AS "supplierLocation",
         (u."verificationStatus" = 'VERIFIED'::"VerificationStatus") AS "supplierVerified",
+        u."averageRating" AS "supplierRating",
+        u."ratingCount" AS "supplierRatingCount",
         (
           SELECT pp."thumbnailUrl"
           FROM "ProducePhoto" pp
@@ -267,6 +277,7 @@ export class GeoService {
     crop?: string;
     verifiedOnly?: boolean;
     maxDetourMinutes?: number;
+    sortBy?: RankingSortOption;
   }): Promise<{ produce: CorridorProduceResult[]; cacheHits: number }> {
     const validCoords = params.coordinates.filter(([lng, lat]) => isValidCoordinates(lat, lng));
     if (validCoords.length < 2) {
@@ -283,6 +294,8 @@ export class GeoService {
           availableNowQty: number | string;
           routeFraction: number | string;
           pickupInstructions: string | null;
+          supplierRating: number | string;
+          supplierRatingCount: number | string;
         }
       >
     >(Prisma.sql`
@@ -329,6 +342,8 @@ export class GeoService {
         u."name" AS "supplierName",
         u."location" AS "supplierLocation",
         (u."verificationStatus" = 'VERIFIED'::"VerificationStatus") AS "supplierVerified",
+        u."averageRating" AS "supplierRating",
+        u."ratingCount" AS "supplierRatingCount",
         (
           SELECT pp."thumbnailUrl"
           FROM "ProducePhoto" pp
@@ -388,6 +403,7 @@ export class GeoService {
       }
     }
 
+    const benchmarkMap = await rankingService.getCropBenchmarkMap(positiveRows.map(r => r.crop));
     let cacheHits = 0;
     const enriched: CorridorProduceResult[] = [];
     for (const row of positiveRows) {
@@ -431,6 +447,21 @@ export class GeoService {
         remainingCapacity: s.maxBookings - s.bookedCount,
       }));
 
+      const supplierRating = Number(row.supplierRating || 0);
+      const supplierRatingCount = Number(row.supplierRatingCount || 0);
+      const ranked = rankingService.scoreCandidate({
+        distanceKm: Number(row.distanceKm),
+        detourMinutes: detour.detourMinutes,
+        harvestDate: row.harvestDate,
+        availableUntil: row.availableUntil,
+        averageRating: supplierRating,
+        ratingCount: supplierRatingCount,
+        supplierVerified: Boolean(row.supplierVerified),
+        expectedPrice: Number(row.expectedPrice),
+        benchmarkRupees: benchmarkMap.get(row.crop.trim().toLowerCase()) ?? null,
+        availableQuantity: Number(row.availableNowQty),
+      });
+
       enriched.push({
         ...row,
         distanceKm: Number(row.distanceKm),
@@ -442,6 +473,11 @@ export class GeoService {
         pickupEtaMinutesFromStart: detour.pickupEtaMinutesFromStart,
         estimatedPickupTime,
         pickupInstructions: row.pickupInstructions,
+        supplierRating,
+        supplierRatingCount,
+        rankingScore: ranked.rankingScore,
+        scoreBreakdown: ranked.scoreBreakdown,
+        explanationTags: ranked.explanationTags,
         photos: (photosByProduce.get(row.id) || []).map(ph => ({
           id: ph.id,
           publicUrl: ph.publicUrl,
@@ -451,6 +487,15 @@ export class GeoService {
         pickupSlots: produceSlots,
       });
     }
+
+    const sortBy: RankingSortOption = params.sortBy || 'recommended';
+    enriched.sort((a, b) => {
+      if (sortBy === 'detour') return a.detourMinutes - b.detourMinutes || b.rankingScore - a.rankingScore;
+      if (sortBy === 'price_asc') return a.expectedPrice - b.expectedPrice || b.rankingScore - a.rankingScore;
+      if (sortBy === 'rating') return b.supplierRating - a.supplierRating || b.rankingScore - a.rankingScore;
+      if (sortBy === 'freshness') return b.scoreBreakdown.freshnessScore - a.scoreBreakdown.freshnessScore || b.rankingScore - a.rankingScore;
+      return b.rankingScore - a.rankingScore || a.detourMinutes - b.detourMinutes;
+    });
 
     return { produce: enriched, cacheHits };
   }
@@ -465,6 +510,7 @@ export class GeoService {
     crop?: string;
     verifiedOnly?: boolean;
     maxDetourMinutes?: number;
+    sortBy?: RankingSortOption;
   }) {
     if (
       !isValidCoordinates(params.originLat, params.originLng) ||
@@ -487,6 +533,7 @@ export class GeoService {
       crop: params.crop,
       verifiedOnly: params.verifiedOnly,
       maxDetourMinutes: params.maxDetourMinutes,
+      sortBy: params.sortBy,
     });
 
     return {

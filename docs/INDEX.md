@@ -13,6 +13,7 @@ Welcome to the Farmer Connect project documentation. The files listed below cove
 - [Phase 6 NH275 Pilot Launch Playbook](phase6_pilot_launch_playbook.md): Governs Bengaluru–Mysuru NH275 launch KPIs, closed-beta gating, feature flags, DPDP privacy controls, and rollback SOPs.
 - [Phase 6 Load Test Report](phase6_load_test_report.md): Live concurrency & throughput benchmark against compiled server, PostGIS, and Redis.
 - [Phase 6 Security Sign-Off & DR Runbook](phase6_security_signoff.md): Security verification gate (`security:check`), RDS PITR drill, secrets rotation, and compliance checklist.
+- [Phase 7 Data, AI & Optimisation Guide](phase7_data_ai_and_optimisation_guide.md): Documents AI provider abstractions, fallback safety, measured accuracy gates (`ai:evaluate`), multi-factor ranking, grounded assistant, personalised recommendations, and BigQuery/Redshift warehouse exports.
 - [Order and Logistics Design](order_and_logistics_design.md): Outlines the state machine used for order fulfillment and inventory reservations.
 - [Payment Design](payment_design.md): Describes payment domain models, idempotency, Razorpay Route integration, refunds, and daily reconciliation.
 - [Frontend Architecture](frontend_completion_report.md): Final audit report on the frontend application, UI integrations, and prototypes.

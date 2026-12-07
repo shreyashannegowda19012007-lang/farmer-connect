@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.6.0
+  version: 1.7.0
   description: |
-    Farmer Connect supply-chain, highway route-pickup, payments/settlements, trust/ops, and Phase 6 Pilot Launch Readiness API (Bengaluru–Mysuru NH275 Pilot KPIs, Unit Economics, Closed-Beta Invite Gating, Corridor Feature Flags, Funnel Analytics, and DPDP Privacy Export & Account Deletion).
+    Farmer Connect supply-chain, highway route-pickup, payments/settlements, trust/ops, pilot readiness, and Phase 7 Data, AI & Optimisation API (Event Analytics & BigQuery/Redshift Warehouse Export, Hosted/Sharp Vision Quality Grading + Ground Truth Tracking, Holt-Linear Statistical Price Guidance & OLS Seasonal Demand Forecasting, Multi-Factor Matching & Corridor Ranking, Grounded Role/Order Chat Assistant, Personalised Recommendations, and Automated AI Evaluation Gate).
     When `PAYMENT_PROVIDER=mock` or `RAZORPAY_MODE=test`, payments run in Simulation / Test Mode; live funds require explicit `PAYMENT_PROVIDER=razorpay` + `RAZORPAY_MODE=live` credentials.
 servers:
   - url: http://localhost:3001
@@ -2114,3 +2114,147 @@ paths:
       tags: [Legal]
       responses:
         '200': { description: Terms of service details }
+  /api/ai/quality/assess:
+    post:
+      summary: Analyze uploaded produce photo via Hosted Vision API or Sharp heuristic fallback
+      tags: [AI, Quality]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Persisted quality assessment with provenance mode and fallback flag }
+        '400': { description: 'Validation error (invalid image magic bytes or size > 5MB)' }
+  /api/ai/quality/history:
+    get:
+      summary: List recent quality assessments for authenticated user
+      tags: [AI, Quality]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Quality assessment history }
+  /api/ai/quality/{id}/ground-truth:
+    patch:
+      summary: Record actual observed inspector grade on a QualityAssessment (ADMIN only)
+      tags: [AI, Quality, Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Ground truth updated }
+  /api/ai/price-guidance:
+    get:
+      summary: Statistical Holt-Linear + WMA price guidance and 7-day forecast for a crop/region
+      tags: [AI, Forecasting]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: crop, schema: { type: string, default: Tomato } }
+        - { in: query, name: grade, schema: { type: string, default: A } }
+        - { in: query, name: region, schema: { type: string } }
+      responses:
+        '200': { description: 'Price guidance series, IQR band, and execution mode' }
+  /api/ai/demand-forecast:
+    get:
+      summary: OLS trend + day-of-week seasonal demand forecast and corridor supply-gap analysis
+      tags: [AI, Forecasting]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: crop, schema: { type: string, default: Tomato } }
+        - { in: query, name: horizonDays, schema: { type: integer, default: 14 } }
+        - { in: query, name: corridorCode, schema: { type: string, default: BLR_MYS_NH275 } }
+      responses:
+        '200': { description: 'Daily demand forecast, factor weights, and supply gap' }
+  /api/ai/assistant/chat:
+    post:
+      summary: Role- and order-context-aware grounded chat assistant with PII scrubbing and fast failover
+      tags: [AI, Assistant]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Assistant reply with execution mode and persisted conversation ID }
+  /api/ai/assistant/conversations:
+    get:
+      summary: List persisted assistant conversations for authenticated user
+      tags: [AI, Assistant]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: User assistant conversation history }
+  /api/recommendations/mine:
+    get:
+      summary: Fetch personalised role-specific market/corridor/reorder recommendations (Redis cached)
+      tags: [Recommendations]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Ranked active recommendations }
+  /api/recommendations/{id}/dismiss:
+    post:
+      summary: Dismiss a recommendation and invalidate user recommendation cache
+      tags: [Recommendations]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Recommendation dismissed }
+  /api/recommendations/{id}/click:
+    post:
+      summary: Track recommendation click engagement
+      tags: [Recommendations]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Click recorded }
+  /api/admin/analytics/overview:
+    get:
+      summary: Real PostgreSQL DAU/WAU/MAU, GMV, cohort retention, and latest AI evaluations (ADMIN only)
+      tags: [Admin, Analytics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: days, schema: { type: integer, default: 30 } }
+      responses:
+        '200': { description: Analytics overview metrics }
+  /api/admin/analytics/funnels:
+    get:
+      summary: Supply and Traveller demand conversion funnel step breakdown (ADMIN only)
+      tags: [Admin, Analytics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: days, schema: { type: integer, default: 30 } }
+      responses:
+        '200': { description: Supply and demand funnel conversions }
+  /api/admin/analytics/crops:
+    get:
+      summary: Crop-level orders, GMV, average price, completion rate, and active supply (ADMIN only)
+      tags: [Admin, Analytics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: days, schema: { type: integer, default: 30 } }
+      responses:
+        '200': { description: Crop performance array }
+  /api/admin/analytics/warehouse-export:
+    get:
+      summary: Stream PII-scrubbed BigQuery NDJSON or CSV warehouse export (ADMIN only)
+      tags: [Admin, Analytics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: table, required: true, schema: { type: string, enum: [events, orders, payments, price_points] } }
+        - { in: query, name: format, schema: { type: string, enum: [ndjson, csv], default: ndjson } }
+        - { in: query, name: since, schema: { type: string, format: date-time } }
+      responses:
+        '200': { description: Streamed NDJSON or CSV warehouse dataset }
+  /api/admin/ai/evaluate:
+    post:
+      summary: Run evaluation benchmark suite across all 5 AI features and persist AiModelEvaluation rows (ADMIN only)
+      tags: [Admin, AI]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Full AI evaluation report }
+  /api/admin/ai/evaluations:
+    get:
+      summary: List latest and historical AI model evaluations (ADMIN only)
+      tags: [Admin, AI]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: AI evaluations summary }
+  /api/admin/ai/recommendations/dispatch:
+    post:
+      summary: Dispatch personalized recommendation digest notifications via notification pipeline (ADMIN only)
+      tags: [Admin, AI]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Dispatch count }

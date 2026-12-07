@@ -344,7 +344,7 @@ export class TripsService {
     tripId: string,
     actorId: string,
     actorRole: Role,
-    filters: { crop?: string; verifiedOnly?: boolean; maxDetourMinutes?: number }
+    filters: { crop?: string; verifiedOnly?: boolean; maxDetourMinutes?: number; sortBy?: 'recommended' | 'detour' | 'price_asc' | 'rating' | 'freshness' }
   ) {
     const trip = await prisma.trip.findUnique({ where: { id: tripId } });
     if (!trip) throw new Error('TRIP_NOT_FOUND');
@@ -368,6 +368,7 @@ export class TripsService {
       crop: filters.crop,
       verifiedOnly: filters.verifiedOnly,
       maxDetourMinutes: filters.maxDetourMinutes,
+      sortBy: filters.sortBy,
     });
 
     return {

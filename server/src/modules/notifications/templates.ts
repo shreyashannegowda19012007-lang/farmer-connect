@@ -101,6 +101,11 @@ const TEMPLATE_MAP: Record<string, Record<SupportedLang, LocalizedCopy>> = {
     hi: { title: 'सहायता टिकट अपडेट', body: 'आपके सहायता टिकट पर नया उत्तर आया है।' },
     kn: { title: 'ಬೆಂಬಲ ಟಿಕೆಟ್ ನವೀಕರಣ', body: 'ನಿಮ್ಮ ಬೆಂಬಲ ಟಿಕೆಟ್‌ಗೆ ಹೊಸ ಪ್ರತಿಕ್ರಿಯೆ ಬಂದಿದೆ.' },
   },
+  PERSONALISED_RECOMMENDATION: {
+    en: { title: 'Personalized Market Insight', body: 'You have a new price or demand opportunity in your dashboard.' },
+    hi: { title: 'व्यक्तिगत बाज़ार सुझाव', body: 'आपके डैशबोर्ड में नया मूल्य या मांग अवसर उपलब्ध है।' },
+    kn: { title: 'ವೈಯಕ್ತಿಕ ಮಾರುಕಟ್ಟೆ ಸಲಹೆ', body: 'ನಿಮ್ಮ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್‌ನಲ್ಲಿ ಹೊಸ ಬೆಲೆ ಅಥವಾ ಬೇಡಿಕೆ ಸಲಹೆ ಲಭ್ಯವಿದೆ.' },
+  },
 };
 
 export function renderNotificationTemplate(

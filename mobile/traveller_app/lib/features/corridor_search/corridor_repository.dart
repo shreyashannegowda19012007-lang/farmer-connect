@@ -10,12 +10,14 @@ class CorridorRepository {
     required String tripId,
     String? crop,
     bool verifiedOnly = false,
+    String sortBy = 'recommended',
   }) async {
     final res = await _api.getJson(
       '/trips/$tripId/corridor-produce',
       query: {
         if (crop != null && crop.trim().isNotEmpty) 'crop': crop.trim(),
         if (verifiedOnly) 'verifiedOnly': 'true',
+        'sortBy': sortBy,
       },
     );
     return _parse(res);
@@ -29,6 +31,7 @@ class CorridorRepository {
     double corridorRadiusKm = 10,
     String? crop,
     bool verifiedOnly = false,
+    String sortBy = 'recommended',
   }) async {
     final res = await _api.postJson('/geo/corridor-search', {
       'originLat': originLat,
@@ -38,6 +41,7 @@ class CorridorRepository {
       'corridorRadiusKm': corridorRadiusKm,
       if (crop != null && crop.trim().isNotEmpty) 'crop': crop.trim(),
       'verifiedOnly': verifiedOnly,
+      'sortBy': sortBy,
     });
     return _parse(res);
   }

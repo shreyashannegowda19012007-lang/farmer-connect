@@ -21,7 +21,8 @@ export type NotificationEventType =
   | 'ORDER_CHAT_MESSAGE'
   | 'DISPUTE_OPENED'
   | 'DISPUTE_RESOLVED'
-  | 'SUPPORT_TICKET_UPDATED';
+  | 'SUPPORT_TICKET_UPDATED'
+  | 'PERSONALISED_RECOMMENDATION';
 
 export interface NotificationJobData {
   type: NotificationEventType;
@@ -199,11 +200,33 @@ export function startWorkers(): void {
   const aiWorker = new Worker(
     'ai-jobs',
     async job => {
-      logger.debug({ jobId: job.id }, 'Processed AI job stub');
-      return { simulated: true };
+      if (job.data?.jobType === 'recommendation_dispatch') {
+        const { recommendationsService } = await import('../../modules/ai/recommendations/recommendations.service');
+        return await recommendationsService.dispatchBatchDigests();
+      }
+      if (job.data?.jobType === 'warehouse_export') {
+        const { analyticsDashboardService } = await import('../../modules/analytics/analyticsDashboard.service');
+        const exported = await analyticsDashboardService.exportWarehouseData({
+          table: 'events',
+          format: 'ndjson',
+        });
+        return { table: 'events', rowCount: exported.rowCount };
+      }
+      logger.debug({ jobId: job.id }, 'Processed AI job');
+      return { processed: true };
     },
     { connection: queueConnection }
   );
+
+  getOrCreateQueues()
+    .aiJobsQueue.upsertJobScheduler(
+      'daily-warehouse-export-summary',
+      { pattern: '0 3 * * *', tz: 'Asia/Kolkata' },
+      { name: 'daily-warehouse-export-summary', data: { jobType: 'warehouse_export' } }
+    )
+    .catch(err => {
+      logger.warn({ err: err?.message }, 'Failed to register repeatable warehouse summary cron');
+    });
 
   const reservationWorker = new Worker<ReservationSweepJobData>(
     'reservations',

@@ -14,6 +14,7 @@ import { prisma } from '../../infra/prisma';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
 import { analyticsService } from '../pilot/analytics.service';
+import { forecastingService } from '../ai/forecasting/forecasting.service';
 import { escrowService } from '../escrow/escrow.service';
 import { calculateOrderGrossPaise, calculatePolicyCancellationSplit } from '../payments/feeCalculator';
 import { isValidCoordinates, roundQuantity } from '../../utils/validation';
@@ -299,6 +300,7 @@ export class HandoverService {
       properties: { method },
       requestId: req?.id ? String(req.id) : null,
     });
+    void forecastingService.recordCompletedOrderPricePoint(orderId);
 
     return updatedOrder;
   }

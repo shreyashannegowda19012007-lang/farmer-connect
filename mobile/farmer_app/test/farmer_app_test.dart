@@ -7,6 +7,7 @@ import 'package:farmer_app/core/api_client.dart';
 import 'package:farmer_app/core/app_config.dart';
 import 'package:farmer_app/core/crash_reporter.dart';
 import 'package:farmer_app/core/token_storage.dart';
+import 'package:farmer_app/features/ai/ai_insights_screen.dart';
 import 'package:farmer_app/features/trust_ops/privacy_account_screen.dart';
 import 'package:farmer_app/features/earnings/earnings_repository.dart';
 import 'package:farmer_app/features/earnings/earnings_screen.dart';
@@ -807,6 +808,90 @@ void main() {
       await tester.tap(find.byKey(const Key('confirm_delete_account_btn')));
       await tester.pumpAndSettle();
       expect(accountDeletedCallbackCalled, isTrue);
+    });
+  });
+
+  group('Phase 7: AI Price Guidance, Vision Fallback & Recommendations', () {
+    testWidgets('AiInsightsScreen shows STATISTICAL MODEL badge for price history, fallback badge for vision & dismisses recommendations', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'jwt-p7', refreshToken: 'rt-p7'));
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/ai/price-guidance') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'crop': 'Tomato',
+                'mode': 'STATISTICAL_MODEL',
+                'sampleCount': 60,
+                'disclosure': 'Statistical Holt-Linear + WMA model trained on 60 daily observations',
+                'metrics': {
+                  'recommendation': 'HOLD',
+                  'currentPricePaise': 2800,
+                  'projected7dPaise': 3050,
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/recommendations/mine') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'recommendations': [
+                  {
+                    'id': 'rec-f1',
+                    'title': 'NH275 Demand Alert: Tomato',
+                    'body': 'Expected gap of 120 kg ahead of Saturday peak.',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/ai/quality/assess' && req.method == 'POST') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'assessment': {
+                  'id': 'qa-1',
+                  'predictedGrade': 'A',
+                  'freshnessScore': 91,
+                  'mode': 'FALLBACK_SIMULATION',
+                  'provider': 'sharp-heuristic-v1',
+                },
+              },
+            }),
+            201,
+          );
+        }
+        if (req.url.path == '/api/recommendations/rec-f1/dismiss' && req.method == 'POST') {
+          return http.Response(jsonEncode({'success': true}), 200);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      await tester.pumpWidget(MaterialApp(home: AiInsightsScreen(apiClient: api)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('STATISTICAL MODEL'), findsOneWidget);
+      expect(find.textContaining('Recommendation: HOLD'), findsOneWidget);
+      expect(find.textContaining('NH275 Demand Alert: Tomato'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('run_quality_check_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('IMAGE FALLBACK (SIMULATED)'), findsOneWidget);
+      expect(find.textContaining('Grade A · Freshness 91/100'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('dismiss_reco_rec-f1')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('NH275 Demand Alert: Tomato'), findsNothing);
     });
   });
 }

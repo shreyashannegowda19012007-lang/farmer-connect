@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../../infra/middleware/auth';
 import { geoService } from './geo.service';
+import { RankingSortOption } from '../ai/ranking/ranking.service';
 import { analyticsService } from '../pilot/analytics.service';
 import { isValidCoordinates } from '../../utils/validation';
 
@@ -52,6 +53,7 @@ router.post('/corridor-search', authenticate, async (req, res) => {
       crop,
       verifiedOnly,
       maxDetourMinutes,
+      sortBy,
     } = req.body ?? {};
 
     const oLat = Number(originLat);
@@ -99,6 +101,7 @@ router.post('/corridor-search', authenticate, async (req, res) => {
       crop: typeof crop === 'string' && crop.trim() ? crop.trim() : undefined,
       verifiedOnly: verifiedOnly === true || verifiedOnly === 'true',
       maxDetourMinutes: parsedMaxDetour,
+      sortBy: typeof sortBy === 'string' ? (sortBy as RankingSortOption) : 'recommended',
     });
 
     void analyticsService.trackEvent({

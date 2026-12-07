@@ -41,6 +41,9 @@ class CorridorProduceModel {
     this.estimatedPickupTime,
     this.primaryPhotoUrl,
     this.pickupSlots = const [],
+    this.rankingScore,
+    this.explanationTags = const [],
+    this.supplierRating = 0,
   });
 
   final String id;
@@ -61,9 +64,13 @@ class CorridorProduceModel {
   final String? estimatedPickupTime;
   final String? primaryPhotoUrl;
   final List<PickupSlotModel> pickupSlots;
+  final double? rankingScore;
+  final List<String> explanationTags;
+  final double supplierRating;
 
   factory CorridorProduceModel.fromJson(Map<String, dynamic> json) {
     final rawSlots = (json['pickupSlots'] as List?) ?? const [];
+    final rawTags = (json['explanationTags'] as List?) ?? const [];
     return CorridorProduceModel(
       id: (json['id'] ?? '').toString(),
       crop: (json['crop'] ?? '').toString(),
@@ -85,6 +92,9 @@ class CorridorProduceModel {
       estimatedPickupTime: json['estimatedPickupTime']?.toString(),
       primaryPhotoUrl: json['primaryPhotoUrl']?.toString(),
       pickupSlots: rawSlots.map((s) => PickupSlotModel.fromJson(s as Map<String, dynamic>)).toList(),
+      rankingScore: (json['rankingScore'] as num?)?.toDouble(),
+      explanationTags: rawTags.map((e) => e.toString()).toList(),
+      supplierRating: (json['supplierRating'] as num?)?.toDouble() ?? 0,
     );
   }
 }
