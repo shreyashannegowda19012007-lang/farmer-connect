@@ -372,5 +372,62 @@ void main() {
       await tester.scrollUntilVisible(find.text('KYC: PENDING'), -300, scrollable: listFinder);
       expect(find.text('KYC: PENDING'), findsOneWidget);
     });
+
+    test('ROUTE_PICKUP order supports READY_FOR_PICKUP, OTP handover, and no-show calls', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'valid-jwt'));
+      String? handoverOtp;
+      bool noShowCalled = false;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/orders/mine') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'orders': [
+                  {
+                    'id': 'ord-route-1',
+                    'fulfillmentMode': 'ROUTE_PICKUP',
+                    'agreedQuantity': 4,
+                    'agreedPrice': 60,
+                    'status': 'CONFIRMED',
+                    'buyer': {'name': 'Asha Traveller', 'location': 'Bengaluru'},
+                    'produce': {'crop': 'Banana', 'unit': 'KG'},
+                    'trip': {'originName': 'Bengaluru', 'destinationName': 'Mysuru'},
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/orders/ord-route-1/handover/confirm') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          handoverOtp = body['otp']?.toString();
+          return http.Response(jsonEncode({'success': true, 'data': {'order': {'id': 'ord-route-1', 'status': 'PICKED_UP'}}}), 200);
+        }
+        if (req.url.path == '/api/orders/ord-route-1/no-show') {
+          noShowCalled = true;
+          return http.Response(jsonEncode({'success': true, 'data': {'order': {'id': 'ord-route-1', 'status': 'NO_SHOW'}}}), 200);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = OrdersRepository(apiClient: api);
+      final orders = await repo.fetchMyOrders();
+
+      expect(orders.first.isRoutePickup, isTrue);
+      expect(orders.first.nextSupplierStatus, 'READY_FOR_PICKUP');
+      expect(orders.first.canConfirmHandover, isTrue);
+      expect(orders.first.tripRouteLabel, 'Bengaluru → Mysuru');
+
+      await repo.confirmHandover('ord-route-1', otp: '123456');
+      expect(handoverOtp, '123456');
+
+      await repo.markNoShow('ord-route-1', reason: 'Absent');
+      expect(noShowCalled, isTrue);
+    });
   });
 }

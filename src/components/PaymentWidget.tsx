@@ -61,8 +61,11 @@ export function PaymentWidget({
     }
   };
 
+  const isPayer = role === 'BUYER' || role === 'TRAVELLER';
+  const canTransact = isPayer && order.status !== 'CANCELLED' && order.status !== 'NO_SHOW';
+
   // Hide payment box for cancelled orders that never had a payment
-  if (order.status === 'CANCELLED' && !payment) {
+  if ((order.status === 'CANCELLED' || order.status === 'NO_SHOW') && !payment) {
     return null;
   }
 
@@ -101,7 +104,7 @@ export function PaymentWidget({
           <p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>
             No payment initiated yet for this order.
           </p>
-          {role === 'BUYER' && order.status !== 'CANCELLED' && (
+          {canTransact && (
             <button
               type="button"
               className="btn"
@@ -127,7 +130,7 @@ export function PaymentWidget({
               <p className="muted" style={{ fontSize: 12, color: '#ba3d2d', margin: '0 0 8px' }}>
                 Failure reason: {payment.failureReason || 'Simulated payment failure'}. Simulation on a failed intent is locked; initialize a new intent to retry.
               </p>
-              {role === 'BUYER' && order.status !== 'CANCELLED' && (
+              {canTransact && (
                 <button
                   type="button"
                   className="btn"
@@ -141,7 +144,7 @@ export function PaymentWidget({
             </div>
           )}
 
-          {payment.status === 'PENDING' && role === 'BUYER' && order.status !== 'CANCELLED' && (
+          {payment.status === 'PENDING' && canTransact && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <button
                 type="button"
@@ -169,6 +172,7 @@ export function PaymentWidget({
             payment={payment}
             role={role}
             onReleased={onEscrowReleased}
+            onLocked={onEscrowReleased}
           />
         </div>
       )}

@@ -8,7 +8,7 @@ import { isNonEmptyString, isValidUUID } from '../../utils/validation';
 
 const router = Router();
 
-router.post('/', authenticate, authorize(['BUYER']), async (req, res) => {
+router.post('/', authenticate, authorize(['BUYER', 'TRAVELLER']), async (req, res) => {
   try {
     const { orderId, idempotencyKey } = req.body ?? {};
     if (!isValidUUID(orderId) || !isNonEmptyString(idempotencyKey)) {

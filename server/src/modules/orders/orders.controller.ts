@@ -110,6 +110,12 @@ export class OrdersController {
     } catch (error: any) {
       if (error.message === 'ORDER_NOT_FOUND') return res.status(404).json({ success: false, message: 'Order not found' });
       if (error.message === 'FORBIDDEN') return res.status(403).json({ success: false, message: 'Forbidden' });
+      if (error.message === 'HANDOVER_VERIFICATION_REQUIRED') {
+        return res.status(400).json({ success: false, message: 'Use OTP/QR handover confirmation endpoint to mark PICKED_UP' });
+      }
+      if (error.message === 'USE_NO_SHOW_ENDPOINT') {
+        return res.status(400).json({ success: false, message: 'Use the no-show endpoint to mark NO_SHOW' });
+      }
       if (error.message === 'INVALID_TRANSITION') return res.status(400).json({ success: false, message: 'Invalid status transition' });
       if (error.message === 'NO_CHANGE') return res.status(400).json({ success: false, message: 'Status is already set to requested value' });
 

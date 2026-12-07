@@ -37,6 +37,7 @@ export default defineConfig({
         OTP_PROVIDER: 'mock',
         STORAGE_PROVIDER: 'local',
         KYC_PROVIDER: 'sandbox',
+        MAPS_PROVIDER: 'mock',
         API_PUBLIC_URL: 'http://127.0.0.1:3001',
         REQUIRE_VERIFIED_FARMER_TO_PUBLISH: 'false',
         CORS_ORIGINS: 'http://localhost:4173,http://127.0.0.1:4173',

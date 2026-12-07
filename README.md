@@ -8,11 +8,12 @@ Farmer Connect is a modular full-stack agricultural supply chain platform connec
 
 ## Architecture & Key Features
 
-- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `farmers`, `fpo`, `media`, `admin`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `geo`, `audit`, `health`).
+- **Modular Monolith Backend (`server/src/`)**: NestJS-style domain modules (`auth`, `users`, `farmers`, `fpo`, `media`, `admin`, `produce`, `requirements`, `matches`, `orders`, `payments`, `escrow`, `geo`, `trips`, `bookings`, `handover`, `audit`, `health`).
+- **Traveller Route-Pickup Marketplace (Phase 3)**: Self-registered `TRAVELLER` accounts, Trip planning (`routeGeo` PostGIS `LINESTRING`), pluggable Directions provider (`mock` / `google`) with Redis detour cache, PostGIS route corridor produce search (`ST_DWithin`, `ST_LineLocatePoint`), Pickup Slots, Multi-Stop Cart with atomic Redis stock locks + BullMQ expiry sweeper, Booking Groups, dual-mode Order state machine (`ROUTE_PICKUP`: `RESERVED -> CONFIRMED -> READY_FOR_PICKUP -> PICKED_UP` / `NO_SHOW`), and encrypted/hashed 6-digit OTP + QR handover verification.
 - **Farmer Onboarding, KYC & Media Security**: 4-step farmer onboarding (`/onboarding`), private KYC storage (`LocalStorageProvider` / AWS S3 + 300s signed URLs audited via `KYC_DOCUMENT_VIEWED`), sandbox KYC adapter (`SANDBOX` / HTTP Digio/Karza), Admin KYC Queue (`/admin/kyc`), and WebP-resized produce photo uploads (`sharp`, max 5/listing).
 - **FPO Sub-Accounts & Rich Listings**: Multi-unit produce (`KG`, `QUINTAL`, `TONNE`, `CRATE`, etc.), Retail/Bulk tiers, min/max order bounds, availability windows, pickup points, and FPO member delegation (`/fpo/members`).
-- **Multilingual Web & Flutter Mobile (`mobile/farmer_app/`)**: English (`en`), Hindi (`hi`), and Kannada (`kn`) translations + low-literacy voice hints across the React SPA and the **Flutter Farmer App Beta** (OTP + Email auth, onboarding, listings, orders dispatch, simulated earnings).
-- **PostgreSQL 16 + PostGIS 3.4**: Native database enums, `CHECK` constraints, partial unique active-payment index, and `GIST` spatial indexes powering radius (`GET /api/produce/nearby`) and corridor (`GET /api/geo/corridor`) queries.
+- **Multilingual Web & Flutter Mobile (`mobile/farmer_app/`, `mobile/traveller_app/`)**: English (`en`), Hindi (`hi`), and Kannada (`kn`) translations + low-literacy voice hints across the React SPA, the **Flutter Farmer App Beta** (listings, orders, OTP handover, KYC, simulated earnings), and the **Flutter Traveller App Beta** (trips, corridor search, cart TTL lock, OTP/QR pickup pass).
+- **PostgreSQL 16 + PostGIS 3.4**: Native database enums, `CHECK` constraints, partial unique active-payment index, and `GIST` spatial indexes powering radius (`GET /api/produce/nearby`) and corridor (`POST /api/geo/corridor-search`, `GET /api/trips/:id/corridor-produce`) queries.
 - **Hardened Auth**: Email + password (`bcrypt`, `HS256` `15m` access JWT) plus **Phone OTP** (`mock` sandbox / `MSG91` HTTP provider) and **30d rotating opaque refresh tokens** with family reuse detection.
 - **Redis 7 + BullMQ**: Distributed auth rate-limiting, concurrency locks, health checks (`/api/health/ready`), notification stubs, and on-demand double-entry ledger reconciliation (`POST /api/admin/reconciliation/run`).
 - **Observability & OpenAPI 3.1**: Structured `pino` JSON logging with token/OTP redaction, `X-Request-Id` tracing, `@sentry/node` PII-scrubbing integration, and Swagger UI at `/api/docs` (`/api/openapi.json`).
@@ -51,10 +52,12 @@ npm run seed
 
 ### 6. Demo Accounts (`password123`)
 - **Verified Farmer**: `farmer@demo.com` (`+919876543210`)
+- **Corridor Verified Farmer**: `farmer-corridor@demo.com` (`+919876543217`)
 - **Pending KYC Farmer**: `farmer-pending@demo.com` (`+919876543214`)
-- **FPO Member Farmer**: `farmer-member@demo.com` (`+919876543215`)
+- **FPO Member Farmer**: `farmer-member@demo.com` (`+919876543216`)
 - **FPO**: `fpo@demo.com` (`+919876543211`)
 - **Buyer**: `buyer@demo.com` (`+919876543212`)
+- **Highway Traveller**: `traveller@demo.com` (`+919876543215`)
 - **Admin**: `admin@demo.com` (`+919876543213`)
 
 ---
@@ -77,10 +80,11 @@ cd server && npm test
 # Full Playwright browser E2E suite against compiled server + Vite preview
 npm run test:e2e
 
-# Flutter Farmer App Beta analysis & tests
+# Flutter Apps Beta analysis & tests
 cd mobile/farmer_app && flutter pub get && flutter analyze && flutter test
+cd ../traveller_app && flutter pub get && flutter analyze && flutter test
 ```
 
-- **CI/CD**: `.github/workflows/ci.yml` spins up `postgis/postgis:16-3.4-alpine` and `redis:7-alpine` to run typechecks, builds, OpenAPI validation, migrations, Vitest, Playwright E2E, plus a dedicated `flutter-test` job. `.github/workflows/deploy-staging.yml` handles ECR image push and ECS Fargate rollout.
+- **CI/CD**: `.github/workflows/ci.yml` spins up `postgis/postgis:16-3.4-alpine` and `redis:7-alpine` to run typechecks, builds, OpenAPI validation, migrations, Vitest, Playwright E2E, plus matrix `flutter-test` jobs for both `mobile/farmer_app` and `mobile/traveller_app`. `.github/workflows/deploy-staging.yml` handles ECR image push and ECS Fargate rollout.
 - **Terraform (AWS Mumbai `ap-south-1`)**: See `infra/terraform/README.md` for VPC, Multi-AZ-ready RDS PostgreSQL 16 (PITR), encrypted ElastiCache Redis 7, S3/CloudFront, ECS Fargate, and CloudWatch alarms.
-- **Documentation & Security Sign-off**: See `docs/phase2_onboarding_and_supply_guide.md` and `docs/phase1_security_checklist.md`.
+- **Documentation & Security Sign-off**: See `docs/phase3_traveller_and_booking_guide.md`, `docs/phase2_onboarding_and_supply_guide.md`, and `docs/phase1_security_checklist.md`.

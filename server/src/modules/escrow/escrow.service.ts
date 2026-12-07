@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { AuditAction, EscrowEntryType, OrderStatus, PaymentStatus, Prisma, Role } from '@prisma/client';
+import { AuditAction, EscrowEntryType, FulfillmentMode, OrderStatus, PaymentStatus, Prisma, Role } from '@prisma/client';
 import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
 
@@ -44,7 +44,7 @@ export class EscrowService {
       });
       if (existing) throw new Error('PAYMENT_ALREADY_LOCKED');
 
-      return await tx.escrowLedger.create({
+      const locked = await tx.escrowLedger.create({
         data: {
           orderId: currentPayment.orderId,
           paymentId: currentPayment.id,
@@ -58,6 +58,27 @@ export class EscrowService {
           description: 'Simulated Escrow Lock - No real funds',
         },
       });
+
+      // Automatically confirm a RESERVED route-pickup order once funds are locked in escrow
+      if (
+        currentPayment.order.fulfillmentMode === FulfillmentMode.ROUTE_PICKUP &&
+        currentPayment.order.status === OrderStatus.RESERVED
+      ) {
+        await tx.order.update({
+          where: { id: currentPayment.orderId },
+          data: { status: OrderStatus.CONFIRMED },
+        });
+        await tx.orderEvent.create({
+          data: {
+            orderId: currentPayment.orderId,
+            status: OrderStatus.CONFIRMED,
+            description: 'Escrow locked — Route-pickup booking confirmed',
+            location: 'System',
+          },
+        });
+      }
+
+      return locked;
     });
 
     await auditService.record({
@@ -106,13 +127,17 @@ export class EscrowService {
 
     if (payment.status !== PaymentStatus.CAPTURED) throw new Error('PAYMENT_NOT_CAPTURED');
     if (payment.order.status === OrderStatus.CANCELLED) throw new Error('ORDER_CANCELLED');
-    if (payment.order.status !== OrderStatus.DELIVERED) throw new Error('ORDER_NOT_DELIVERED');
+    if (payment.order.status !== OrderStatus.DELIVERED && payment.order.status !== OrderStatus.PICKED_UP) {
+      throw new Error('ORDER_NOT_DELIVERED');
+    }
 
     const entry = await prisma.$transaction(async tx => {
       const currentOrder = await tx.order.findUnique({ where: { id: payment.orderId } });
       if (!currentOrder) throw new Error('ORDER_NOT_FOUND');
       if (currentOrder.status === OrderStatus.CANCELLED) throw new Error('ORDER_CANCELLED');
-      if (currentOrder.status !== OrderStatus.DELIVERED) throw new Error('ORDER_NOT_DELIVERED');
+      if (currentOrder.status !== OrderStatus.DELIVERED && currentOrder.status !== OrderStatus.PICKED_UP) {
+        throw new Error('ORDER_NOT_DELIVERED');
+      }
 
       const existingRelease = await tx.escrowLedger.findFirst({
         where: { paymentId, entryType: EscrowEntryType.ESCROW_RELEASED },

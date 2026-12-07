@@ -70,6 +70,20 @@ export async function acquireLock(key: string, ttlMs = 5000): Promise<string | n
   }
 }
 
+export async function acquireLockWithWait(
+  key: string,
+  ttlMs = 8000,
+  maxWaitMs = 1500
+): Promise<string | null> {
+  const deadline = Date.now() + maxWaitMs;
+  while (true) {
+    const token = await acquireLock(key, ttlMs);
+    if (token) return token;
+    if (Date.now() >= deadline) return null;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
 export async function releaseLock(key: string, token: string): Promise<void> {
   const lockKey = `lock:${key}`;
   const lua = `

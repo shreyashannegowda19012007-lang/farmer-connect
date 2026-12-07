@@ -54,6 +54,11 @@ class AppStrings {
       'sandbox_notice': 'SANDBOX KYC MODE: Verification runs in sandbox simulation.',
       'voice_hint': 'Voice Hint',
       'logout': 'Logout',
+      'route_pickup': 'Route Pickup',
+      'confirm_handover': 'Confirm Pickup Handover',
+      'enter_otp_or_qr': 'Enter Traveller 6-digit OTP or QR Token',
+      'mark_no_show': 'Mark No-Show',
+      'handover_success': 'Handover verified! Order marked PICKED_UP.',
     },
     AppLang.hi: {
       'app_title': 'फ़ार्मर कनेक्ट',
@@ -78,6 +83,11 @@ class AppStrings {
       'sandbox_notice': 'सैंडबॉक्स KYC मोड: सत्यापन सिम्युलेटेड मोड में चलता है।',
       'voice_hint': 'आवाज़ संकेत',
       'logout': 'लॉग आउट',
+      'route_pickup': 'रूट पिकअप',
+      'confirm_handover': 'पिकअप हैंडओवर सत्यापित करें',
+      'enter_otp_or_qr': 'यात्री का 6 अंकों का OTP या QR टोकन दर्ज करें',
+      'mark_no_show': 'नो-शो चिह्नित करें',
+      'handover_success': 'हैंडओवर सत्यापित! ऑर्डर PICKED_UP चिह्नित।',
     },
     AppLang.kn: {
       'app_title': 'ಫಾರ್ಮರ್ ಕನೆಕ್ಟ್',
@@ -102,6 +112,11 @@ class AppStrings {
       'sandbox_notice': 'ಸ್ಯಾಂಡ್‌ಬಾಕ್ಸ್ KYC ಮೋಡ್: ಪರಿಶೀಲನೆ ಸಿಮ್ಯುಲೇಟೆಡ್ ಮೋಡ್‌ನಲ್ಲಿ ನಡೆಯುತ್ತದೆ.',
       'voice_hint': 'ಧ್ವನಿ ಮಾರ್ಗದರ್ಶಿ',
       'logout': 'ಲಾಗ್ ಔಟ್',
+      'route_pickup': 'ಮಾರ್ಗ ಪಿಕಪ್',
+      'confirm_handover': 'ಪಿಕಪ್ ಹ್ಯಾಂಡ್‌ಓವರ್ ದೃಢೀಕರಿಸಿ',
+      'enter_otp_or_qr': 'ಪ್ರಯಾಣಿಕರ 6-ಅಂಕಿಯ OTP ಅಥವಾ QR ಟೋಕನ್ ನಮೂದಿಸಿ',
+      'mark_no_show': 'ನೋ-ಶೋ ಗುರುತಿಸಿ',
+      'handover_success': 'ಹ್ಯಾಂಡ್‌ಓವರ್ ದೃಢೀಕರಿಸಲಾಗಿದೆ! ಆರ್ಡರ್ PICKED_UP ಆಗಿದೆ.',
     },
   };
 }

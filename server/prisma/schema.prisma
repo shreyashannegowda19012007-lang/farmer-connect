@@ -54,6 +54,38 @@ enum OrderStatus {
   IN_TRANSIT
   DELIVERED
   CANCELLED
+  RESERVED
+  READY_FOR_PICKUP
+  PICKED_UP
+  NO_SHOW
+}
+
+enum FulfillmentMode {
+  B2B_DELIVERY
+  ROUTE_PICKUP
+}
+
+enum VehicleType {
+  TWO_WHEELER
+  HATCHBACK
+  SEDAN
+  SUV
+  VAN
+  OTHER
+}
+
+enum TripStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ReservationStatus {
+  ACTIVE
+  CONVERTED
+  EXPIRED
+  RELEASED
 }
 
 enum PaymentStatus {
@@ -121,6 +153,15 @@ enum AuditAction {
   FPO_MEMBER_ADDED
   FPO_MEMBER_REMOVED
   MEDIA_UPLOADED
+  TRIP_CREATED
+  TRIP_UPDATED
+  TRIP_CANCELLED
+  CART_RESERVED
+  RESERVATION_EXPIRED
+  BOOKING_CREATED
+  HANDOVER_OTP_GENERATED
+  HANDOVER_CONFIRMED
+  ORDER_NO_SHOW
 }
 
 model User {
@@ -139,20 +180,69 @@ model User {
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
 
-  farmerProfile    FarmerProfile?
-  farms            Farm[]
-  produce          Produce[]
-  managedProduce   Produce[]        @relation("ProduceManagedByFpo")
-  fpoMembers       FpoMembership[]  @relation("FpoParent")
-  fpoMemberships   FpoMembership[]  @relation("FpoMember")
-  requirements     Requirement[]
-  ordersAsBuyer    Order[]          @relation("OrderBuyer")
-  ordersAsSupplier Order[]          @relation("OrderSupplier")
-  payments         Payment[]
-  escrowAsBuyer    EscrowLedger[]   @relation("EscrowBuyer")
-  escrowAsSupplier EscrowLedger[]   @relation("EscrowSupplier")
-  refreshTokens    RefreshToken[]
-  auditLogs        AuditLog[]
+  farmerProfile     FarmerProfile?
+  travellerProfile  TravellerProfile?
+  farms             Farm[]
+  produce           Produce[]
+  managedProduce    Produce[]          @relation("ProduceManagedByFpo")
+  fpoMembers        FpoMembership[]    @relation("FpoParent")
+  fpoMemberships    FpoMembership[]    @relation("FpoMember")
+  requirements      Requirement[]
+  trips             Trip[]
+  cartItems         CartItem[]
+  stockReservations StockReservation[]
+  bookingGroups     BookingGroup[]
+  ordersAsBuyer     Order[]            @relation("OrderBuyer")
+  ordersAsSupplier  Order[]            @relation("OrderSupplier")
+  verifiedHandovers HandoverRecord[]   @relation("HandoverVerifier")
+  payments          Payment[]
+  escrowAsBuyer     EscrowLedger[]     @relation("EscrowBuyer")
+  escrowAsSupplier  EscrowLedger[]     @relation("EscrowSupplier")
+  refreshTokens     RefreshToken[]
+  auditLogs         AuditLog[]
+}
+
+model TravellerProfile {
+  id                 String      @id @default(uuid())
+  userId             String      @unique
+  displayName        String
+  preferredLanguage  String      @default("en") // en | hi | kn
+  defaultVehicleType VehicleType @default(SEDAN)
+  vehicleNumber      String?
+  emergencyContact   String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Trip {
+  id                   String                                  @id @default(uuid())
+  travellerId          String
+  originName           String
+  originLat            Float
+  originLng            Float
+  destinationName      String
+  destinationLat       Float
+  destinationLng       Float
+  departureTime        DateTime
+  estimatedArrivalTime DateTime?
+  vehicleType          VehicleType                             @default(SEDAN)
+  corridorRadiusKm     Float                                   @default(5)
+  encodedPolyline      String?
+  routeDistanceMeters  Int?
+  routeDurationSeconds Int?
+  routeGeo             Unsupported("geography(LineString, 4326)")?
+  status               TripStatus                              @default(PLANNED)
+  createdAt            DateTime                                @default(now())
+  updatedAt            DateTime                                @updatedAt
+
+  traveller     User           @relation(fields: [travellerId], references: [id], onDelete: Cascade)
+  cartItems     CartItem[]
+  bookingGroups BookingGroup[]
+  orders        Order[]
+
+  @@index([travellerId, status, departureTime])
 }
 
 model FarmerProfile {
@@ -228,8 +318,9 @@ model Farm {
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
 
-  owner   User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  produce Produce[]
+  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  produce     Produce[]
+  pickupSlots PickupSlot[]
 
   @@index([ownerId])
 }
@@ -263,11 +354,14 @@ model Produce {
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
 
-  supplier     User           @relation(fields: [supplierId], references: [id])
-  farm         Farm?          @relation(fields: [farmId], references: [id], onDelete: SetNull)
-  managedByFpo User?          @relation("ProduceManagedByFpo", fields: [managedByFpoId], references: [id], onDelete: SetNull)
-  photos       ProducePhoto[]
-  orders       Order[]
+  supplier          User               @relation(fields: [supplierId], references: [id])
+  farm              Farm?              @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  managedByFpo      User?              @relation("ProduceManagedByFpo", fields: [managedByFpoId], references: [id], onDelete: SetNull)
+  photos            ProducePhoto[]
+  pickupSlots       PickupSlot[]
+  cartItems         CartItem[]
+  stockReservations StockReservation[]
+  orders            Order[]
 
   @@index([supplierId])
   @@index([farmId])
@@ -314,30 +408,147 @@ model Requirement {
 }
 
 model Order {
-  id             String      @id @default(uuid())
-  produceId      String
-  requirementId  String?
-  buyerId        String
-  supplierId     String
-  agreedQuantity Float
-  agreedPrice    Float
-  status         OrderStatus @default(PENDING)
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  id                   String          @id @default(uuid())
+  produceId            String
+  requirementId        String?
+  fulfillmentMode      FulfillmentMode @default(B2B_DELIVERY)
+  tripId               String?
+  bookingGroupId       String?
+  pickupSlotId         String?
+  pickupWindowStart    DateTime?
+  pickupWindowEnd      DateTime?
+  reservationExpiresAt DateTime?
+  noShowMarkedAt       DateTime?
+  cancellationFeePaise Int             @default(0)
+  buyerId              String
+  supplierId           String
+  agreedQuantity       Float
+  agreedPrice          Float
+  status               OrderStatus     @default(PENDING)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
 
-  produce       Produce        @relation(fields: [produceId], references: [id])
-  requirement   Requirement?   @relation(fields: [requirementId], references: [id])
-  buyer         User           @relation("OrderBuyer", fields: [buyerId], references: [id])
-  supplier      User           @relation("OrderSupplier", fields: [supplierId], references: [id])
-  events        OrderEvent[]
-  payments      Payment[]
-  escrowEntries EscrowLedger[]
+  produce           Produce            @relation(fields: [produceId], references: [id])
+  requirement       Requirement?       @relation(fields: [requirementId], references: [id])
+  trip              Trip?              @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  bookingGroup      BookingGroup?      @relation(fields: [bookingGroupId], references: [id], onDelete: SetNull)
+  pickupSlot        PickupSlot?        @relation(fields: [pickupSlotId], references: [id], onDelete: SetNull)
+  buyer             User               @relation("OrderBuyer", fields: [buyerId], references: [id])
+  supplier          User               @relation("OrderSupplier", fields: [supplierId], references: [id])
+  events            OrderEvent[]
+  payments          Payment[]
+  escrowEntries     EscrowLedger[]
+  stockReservations StockReservation[]
+  handoverRecord    HandoverRecord?
 
   @@index([buyerId])
   @@index([supplierId])
   @@index([produceId])
   @@index([requirementId])
-  @@index([status])
+  @@index([tripId])
+  @@index([bookingGroupId])
+  @@index([fulfillmentMode, status])
+  @@index([status, reservationExpiresAt])
+}
+
+model PickupSlot {
+  id          String   @id @default(uuid())
+  produceId   String
+  farmId      String?
+  slotStart   DateTime
+  slotEnd     DateTime
+  maxBookings Int      @default(5)
+  bookedCount Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  produce           Produce            @relation(fields: [produceId], references: [id], onDelete: Cascade)
+  farm              Farm?              @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  cartItems         CartItem[]
+  stockReservations StockReservation[]
+  orders            Order[]
+
+  @@index([produceId, slotStart, slotEnd])
+}
+
+model CartItem {
+  id           String   @id @default(uuid())
+  travellerId  String
+  tripId       String?
+  produceId    String
+  pickupSlotId String?
+  quantity     Float
+  unitPrice    Float
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  traveller  User        @relation(fields: [travellerId], references: [id], onDelete: Cascade)
+  trip       Trip?       @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  produce    Produce     @relation(fields: [produceId], references: [id], onDelete: Cascade)
+  pickupSlot PickupSlot? @relation(fields: [pickupSlotId], references: [id], onDelete: SetNull)
+
+  @@unique([travellerId, produceId])
+  @@index([travellerId])
+}
+
+model StockReservation {
+  id           String            @id @default(uuid())
+  travellerId  String
+  produceId    String
+  pickupSlotId String?
+  orderId      String?
+  quantity     Float
+  status       ReservationStatus @default(ACTIVE)
+  expiresAt    DateTime
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  traveller  User        @relation(fields: [travellerId], references: [id], onDelete: Cascade)
+  produce    Produce     @relation(fields: [produceId], references: [id], onDelete: Cascade)
+  pickupSlot PickupSlot? @relation(fields: [pickupSlotId], references: [id], onDelete: SetNull)
+  order      Order?      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([produceId, status, expiresAt])
+  @@index([travellerId, status])
+}
+
+model BookingGroup {
+  id               String   @id @default(uuid())
+  travellerId      String
+  tripId           String?
+  totalAmountPaise Int
+  status           String   @default("RESERVED")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  traveller User    @relation(fields: [travellerId], references: [id], onDelete: Cascade)
+  trip      Trip?   @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  orders    Order[]
+
+  @@index([travellerId, createdAt])
+}
+
+model HandoverRecord {
+  id                  String    @id @default(uuid())
+  orderId             String    @unique
+  pickupOtpHash       String
+  pickupOtpCiphertext String?
+  qrToken             String    @unique
+  otpExpiresAt        DateTime
+  attempts            Int       @default(0)
+  maxAttempts         Int       @default(5)
+  verifiedAt          DateTime?
+  verifiedById        String?
+  verificationMethod  String?   // OTP | QR
+  handoverLat         Float?
+  handoverLng         Float?
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  order      Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  verifiedBy User? @relation("HandoverVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
 }
 
 model OrderEvent {

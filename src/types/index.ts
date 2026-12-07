@@ -1,5 +1,26 @@
 export type Role = 'FARMER' | 'FPO' | 'BUYER' | 'TRAVELLER' | 'ADMIN';
 
+export type FulfillmentMode = 'B2B_DELIVERY' | 'ROUTE_PICKUP';
+
+export type VehicleType = 'TWO_WHEELER' | 'HATCHBACK' | 'SEDAN' | 'SUV' | 'VAN' | 'OTHER';
+
+export type TripStatus = 'PLANNED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+
+export type ReservationStatus = 'ACTIVE' | 'CONVERTED' | 'EXPIRED' | 'RELEASED';
+
+export type OrderStatus =
+  | 'PENDING'
+  | 'RESERVED'
+  | 'CONFIRMED'
+  | 'PROCESSING'
+  | 'PICKUP'
+  | 'READY_FOR_PICKUP'
+  | 'IN_TRANSIT'
+  | 'PICKED_UP'
+  | 'DELIVERED'
+  | 'NO_SHOW'
+  | 'CANCELLED';
+
 export type VerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
 
 export type ProduceUnit =
@@ -203,13 +224,127 @@ export interface OrderEvent {
   createdAt: string;
 }
 
+export interface PickupSlot {
+  id: string;
+  produceId: string;
+  slotStart: string;
+  slotEnd: string;
+  maxBookings: number;
+  bookedCount: number;
+  isActive?: boolean;
+  remainingCapacity?: number;
+}
+
+export interface Trip {
+  id: string;
+  travellerId: string;
+  originName: string;
+  originLat: number;
+  originLng: number;
+  destinationName: string;
+  destinationLat: number;
+  destinationLng: number;
+  departureTime: string;
+  vehicleType: VehicleType;
+  corridorRadiusKm: number;
+  encodedPolyline?: string | null;
+  routeDistanceMeters?: number | null;
+  routeDurationSeconds?: number | null;
+  status: TripStatus;
+  createdAt?: string;
+}
+
+export interface CorridorRouteSummary {
+  provider: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  cacheHit?: boolean;
+  isSimulation?: boolean;
+}
+
+export interface CorridorProduceItem {
+  id: string;
+  crop: string;
+  quantity: number;
+  availableNowQty: number;
+  unit?: ProduceUnit;
+  listingTier?: ListingTier;
+  minOrderQty?: number;
+  maxOrderQty?: number | null;
+  qualityGrade: string;
+  expectedPrice: number;
+  location: string;
+  pickupPointName?: string | null;
+  pickupInstructions?: string | null;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  distanceKm: number;
+  detourMinutes: number;
+  routeFraction?: number;
+  estimatedPickupTime?: string | null;
+  supplierName: string;
+  supplierLocation?: string | null;
+  supplierVerified: boolean;
+  pickupSlots?: PickupSlot[];
+  photos?: ProducePhoto[];
+}
+
+export interface CartItemEntry {
+  id: string;
+  produceId: string;
+  quantity: number;
+  unitPrice?: number;
+  availableNowQty?: number;
+  lineTotalPaise?: number;
+  pickupSlotId?: string | null;
+  tripId?: string | null;
+  produce?: Produce;
+  pickupSlot?: PickupSlot | null;
+}
+
+export interface StockReservationEntry {
+  id: string;
+  produceId: string;
+  quantity: number;
+  status: ReservationStatus;
+  expiresAt: string;
+}
+
+export interface CartSummary {
+  items: CartItemEntry[];
+  activeReservations: StockReservationEntry[];
+  totalAmountPaise: number;
+  expiresAt?: string | null;
+}
+
+export interface HandoverPass {
+  orderId: string;
+  status: OrderStatus;
+  crop: string;
+  otp?: string | null;
+  qrToken: string;
+  otpExpiresAt: string;
+  pickupPointName?: string | null;
+  pickupInstructions?: string | null;
+  pickupWindowStart?: string | null;
+  pickupWindowEnd?: string | null;
+  attempts: number;
+  maxAttempts: number;
+  verifiedAt?: string | null;
+  verificationMethod?: string | null;
+}
+
 export interface Order {
   id: string;
   produceId: string;
   requirementId?: string | null;
+  fulfillmentMode?: FulfillmentMode;
+  bookingGroupId?: string | null;
+  tripId?: string | null;
+  pickupSlotId?: string | null;
   agreedQuantity: number;
   agreedPrice: number;
-  status: 'PENDING' | 'CONFIRMED' | 'PROCESSING' | 'PICKUP' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED';
+  status: OrderStatus;
   buyer?: {
     id?: string;
     name: string;
@@ -226,8 +361,17 @@ export interface Order {
     id?: string;
     crop: string;
     unit?: ProduceUnit;
+    pickupPointName?: string | null;
+    pickupInstructions?: string | null;
     managedByFpoId?: string | null;
   };
+  pickupSlot?: PickupSlot | null;
+  trip?: {
+    id: string;
+    originName: string;
+    destinationName: string;
+    departureTime: string;
+  } | null;
   events?: OrderEvent[];
 }
 

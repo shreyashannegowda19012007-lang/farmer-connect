@@ -38,4 +38,73 @@ router.get('/corridor', authenticate, async (req, res) => {
   }
 });
 
+// POST /api/geo/corridor-search — Phase 3 route corridor search with cached directions, detour & ETA
+router.post('/corridor-search', authenticate, async (req, res) => {
+  try {
+    const {
+      originLat,
+      originLng,
+      destinationLat,
+      destinationLng,
+      departureTime,
+      corridorRadiusKm,
+      crop,
+      verifiedOnly,
+      maxDetourMinutes,
+    } = req.body ?? {};
+
+    const oLat = Number(originLat);
+    const oLng = Number(originLng);
+    const dLat = Number(destinationLat);
+    const dLng = Number(destinationLng);
+    const radius = corridorRadiusKm !== undefined ? Number(corridorRadiusKm) : 10;
+
+    if (!isValidCoordinates(oLat, oLng) || !isValidCoordinates(dLat, dLng)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid originLat, originLng, destinationLat, and destinationLng are required',
+      });
+    }
+    if (!Number.isFinite(radius) || radius <= 0 || radius > 50) {
+      return res.status(400).json({
+        success: false,
+        message: 'corridorRadiusKm must be between 0.1 and 50 km',
+      });
+    }
+
+    let parsedDeparture: Date | undefined;
+    if (departureTime !== undefined && departureTime !== null && String(departureTime).trim() !== '') {
+      parsedDeparture = new Date(String(departureTime));
+      if (isNaN(parsedDeparture.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid departureTime timestamp' });
+      }
+    }
+
+    let parsedMaxDetour: number | undefined;
+    if (maxDetourMinutes !== undefined && maxDetourMinutes !== null && maxDetourMinutes !== '') {
+      parsedMaxDetour = Number(maxDetourMinutes);
+      if (!Number.isFinite(parsedMaxDetour) || parsedMaxDetour < 0) {
+        return res.status(400).json({ success: false, message: 'maxDetourMinutes must be a non-negative number' });
+      }
+    }
+
+    const result = await geoService.adHocCorridorSearch({
+      originLat: oLat,
+      originLng: oLng,
+      destinationLat: dLat,
+      destinationLng: dLng,
+      departureTime: parsedDeparture,
+      corridorRadiusKm: radius,
+      crop: typeof crop === 'string' && crop.trim() ? crop.trim() : undefined,
+      verifiedOnly: verifiedOnly === true || verifiedOnly === 'true',
+      maxDetourMinutes: parsedMaxDetour,
+    });
+
+    return res.json({ success: true, data: result });
+  } catch (err) {
+    req.log?.error({ err }, 'Post corridor search error');
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 export default router;

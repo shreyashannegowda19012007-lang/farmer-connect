@@ -105,10 +105,16 @@ jobs:
           API_PUBLIC_URL: http://127.0.0.1:3001
           STORAGE_PROVIDER: local
           KYC_PROVIDER: sandbox
+          MAPS_PROVIDER: mock
         run: npm run test:e2e
 
   flutter-test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app:
+          - mobile/farmer_app
+          - mobile/traveller_app
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -120,13 +126,13 @@ jobs:
           channel: 'stable'
 
       - name: Install Flutter dependencies
-        working-directory: mobile/farmer_app
+        working-directory: ${{ matrix.app }}
         run: flutter pub get
 
       - name: Run Flutter static analyzer
-        working-directory: mobile/farmer_app
+        working-directory: ${{ matrix.app }}
         run: flutter analyze
 
       - name: Run Flutter unit and widget tests
-        working-directory: mobile/farmer_app
+        working-directory: ${{ matrix.app }}
         run: flutter test

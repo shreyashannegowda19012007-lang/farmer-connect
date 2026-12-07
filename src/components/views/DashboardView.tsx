@@ -70,6 +70,21 @@ export function DashboardView({
             />
             <KPI label="Demand Matches" value={matches.length.toString()} trend="Live Demand" />
           </>
+        ) : role === 'TRAVELLER' ? (
+          <>
+            <KPI label="My Pickup Bookings" value={orders.length.toString()} trend="Route Pickup" />
+            <KPI
+              label="Active Pickups"
+              value={orders.filter(o => ['RESERVED', 'CONFIRMED', 'READY_FOR_PICKUP'].includes(o.status)).length.toString()}
+              trend="In Window"
+            />
+            <KPI
+              label="Picked Up"
+              value={orders.filter(o => o.status === 'PICKED_UP').length.toString()}
+              trend="Completed"
+            />
+            <KPI label="Corridor Engine" value="PostGIS" trend="Simulated Directions" />
+          </>
         ) : role === 'BUYER' ? (
           <>
             <KPI label="Active Requirements" value={myReqs.length.toString()} trend="Posted" />

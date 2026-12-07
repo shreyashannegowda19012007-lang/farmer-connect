@@ -292,6 +292,7 @@ export function validateCreateProduceBody(body: Record<string, unknown>) {
       pickupLat: typeof pickupLat === 'number' ? pickupLat : undefined,
       pickupLng: typeof pickupLng === 'number' ? pickupLng : undefined,
       status: requestedStatus,
+      autoCreateSlots: body.autoCreateSlots === true,
     },
   };
 }

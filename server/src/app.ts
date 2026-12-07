@@ -28,6 +28,10 @@ import mediaRoutes from './modules/media/media.routes';
 import farmersRoutes from './modules/farmers/farmers.routes';
 import adminKycRoutes from './modules/admin/adminKyc.routes';
 import fpoRoutes from './modules/fpo/fpo.routes';
+import tripsRoutes, { travellerProfileRouter } from './modules/trips/trips.routes';
+import { bookingsRouter, cartRouter } from './modules/bookings/bookings.routes';
+import { bookingsService } from './modules/bookings/bookings.service';
+import handoverRoutes from './modules/handover/handover.routes';
 
 initSentry();
 validateEnv();
@@ -106,17 +110,32 @@ export function createApp() {
   app.use('/api/users', userRoutes);
   app.use('/api/produce', produceRoutes);
   app.use('/api/requirements', requirementRoutes);
+  app.use('/api/orders', handoverRoutes);
   app.use('/api/orders', orderRoutes);
   app.use('/api/matches', matchRoutes);
   app.use('/api/payments', paymentRoutes);
   app.use('/api/escrow', escrowRoutes);
   app.use('/api/geo', geoRoutes);
+  app.use('/api/trips', tripsRoutes);
+  app.use('/api/travellers', travellerProfileRouter);
+  app.use('/api/cart', cartRouter);
+  app.use('/api/bookings', bookingsRouter);
   app.use('/api/media', mediaRoutes);
   app.use('/api/farmers', farmersRoutes);
   app.use('/api/fpo', fpoRoutes);
   app.use('/api/admin/kyc', adminKycRoutes);
   app.use('/api/admin/audit-logs', auditRoutes);
   app.use('/api/health', healthRoutes);
+
+  app.post('/api/admin/reservations/sweep', authenticate, authorize(['ADMIN']), async (req, res) => {
+    try {
+      const data = await bookingsService.sweepExpiredReservations(req);
+      res.json({ success: true, message: 'Reservation sweep completed', data });
+    } catch (err) {
+      req.log?.error({ err }, 'Reservation sweep failed');
+      res.status(500).json({ success: false, message: 'Failed to sweep expired reservations' });
+    }
+  });
 
   // Admin reconciliation job trigger via BullMQ + Redis
   app.post('/api/admin/reconciliation/run', authenticate, authorize(['ADMIN']), async (req, res) => {

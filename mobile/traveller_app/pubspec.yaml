@@ -1,0 +1,22 @@
+name: traveller_app
+description: Farmer Connect Phase 3 Flutter Traveller App Beta for route-pickup trip planning, PostGIS corridor shopping, atomic cart booking, and OTP/QR pickup handover.
+publish_to: 'none'
+version: 0.3.0+3
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dio: ^5.7.0
+  flutter_secure_storage: ^9.2.2
+  qr_flutter: ^4.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

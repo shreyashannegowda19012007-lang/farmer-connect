@@ -1,6 +1,27 @@
 import { ListingTier, Prisma, ProduceUnit } from '@prisma/client';
 import { prisma } from '../../infra/prisma';
+import { getCachedCorridorRoute, getCachedDetourEstimate } from '../trips/providers/directionsFactory';
 import { isValidCoordinates, normalizeCrop, normalizeGrade } from '../../utils/validation';
+
+export interface CorridorProduceResult extends NearbyProduceRow {
+  availableNowQty: number;
+  routeFraction: number;
+  detourDistanceMeters: number;
+  detourDurationSeconds: number;
+  detourMinutes: number;
+  pickupEtaMinutesFromStart: number;
+  estimatedPickupTime: string | null;
+  pickupInstructions: string | null;
+  photos: Array<{ id: string; publicUrl: string; thumbnailUrl: string | null; isPrimary: boolean }>;
+  pickupSlots: Array<{
+    id: string;
+    slotStart: string;
+    slotEnd: string;
+    maxBookings: number;
+    bookedCount: number;
+    remainingCapacity: number;
+  }>;
+}
 
 export interface NearbyProduceRow {
   id: string;
@@ -235,6 +256,252 @@ export class GeoService {
       ...r,
       distanceKm: Number(r.distanceKm),
     }));
+  }
+
+  async searchRouteCorridorProduce(params: {
+    coordinates: [number, number][];
+    routeDurationSeconds: number;
+    routeKeySalt: string;
+    corridorRadiusKm: number;
+    departureTime?: Date;
+    crop?: string;
+    verifiedOnly?: boolean;
+    maxDetourMinutes?: number;
+  }): Promise<{ produce: CorridorProduceResult[]; cacheHits: number }> {
+    const validCoords = params.coordinates.filter(([lng, lat]) => isValidCoordinates(lat, lng));
+    if (validCoords.length < 2) {
+      throw new Error('INVALID_COORDINATES');
+    }
+    const wkt = `LINESTRING(${validCoords.map(([lng, lat]) => `${lng} ${lat}`).join(', ')})`;
+    const bufferMeters = params.corridorRadiusKm * 1000;
+    const cropFilter = params.crop ? `%${normalizeCrop(params.crop)}%` : null;
+
+    const rawRows = await prisma.$queryRaw<
+      Array<
+        NearbyProduceRow & {
+          distanceKm: number | string;
+          availableNowQty: number | string;
+          routeFraction: number | string;
+          pickupInstructions: string | null;
+        }
+      >
+    >(Prisma.sql`
+      WITH route_line AS (
+        SELECT
+          ST_GeomFromText(${wkt}, 4326) AS geom_4326,
+          ST_GeomFromText(${wkt}, 4326)::geography AS geog
+      )
+      SELECT
+        p."id",
+        p."supplierId",
+        p."farmId",
+        p."crop",
+        p."quantity",
+        p."unit"::text AS "unit",
+        p."listingTier"::text AS "listingTier",
+        p."minOrderQty",
+        p."maxOrderQty",
+        p."harvestDate",
+        p."availableFrom",
+        p."availableUntil",
+        p."location",
+        p."latitude",
+        p."longitude",
+        p."pickupPointName",
+        p."pickupInstructions",
+        p."pickupLat",
+        p."pickupLng",
+        p."qualityGrade",
+        p."expectedPrice",
+        p."status"::text AS "status",
+        ROUND((ST_Distance(COALESCE(p."pickupGeo", p."locationGeo"), r.geog) / 1000.0)::numeric, 2) AS "distanceKm",
+        ST_LineLocatePoint(r.geom_4326, COALESCE(p."pickupGeo", p."locationGeo")::geometry) AS "routeFraction",
+        GREATEST(
+          0,
+          ROUND((p."quantity" - COALESCE((
+            SELECT SUM(sr."quantity")
+            FROM "StockReservation" sr
+            WHERE sr."produceId" = p."id"
+              AND sr."status" = 'ACTIVE'::"ReservationStatus"
+              AND sr."expiresAt" > NOW()
+          ), 0))::numeric, 3)
+        ) AS "availableNowQty",
+        u."name" AS "supplierName",
+        u."location" AS "supplierLocation",
+        (u."verificationStatus" = 'VERIFIED'::"VerificationStatus") AS "supplierVerified",
+        (
+          SELECT pp."thumbnailUrl"
+          FROM "ProducePhoto" pp
+          WHERE pp."produceId" = p."id"
+          ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
+          LIMIT 1
+        ) AS "primaryPhotoUrl"
+      FROM "Produce" p
+      INNER JOIN "User" u ON u."id" = p."supplierId"
+      CROSS JOIN route_line r
+      WHERE p."status" = 'AVAILABLE'::"ProduceStatus"
+        AND p."quantity" > 0
+        AND COALESCE(p."pickupGeo", p."locationGeo") IS NOT NULL
+        AND ST_DWithin(COALESCE(p."pickupGeo", p."locationGeo"), r.geog, ${bufferMeters})
+        ${cropFilter ? Prisma.sql`AND LOWER(p."crop") LIKE ${cropFilter}` : Prisma.empty}
+        ${params.verifiedOnly ? Prisma.sql`AND u."verificationStatus" = 'VERIFIED'::"VerificationStatus"` : Prisma.empty}
+      ORDER BY "routeFraction" ASC, "distanceKm" ASC
+    `);
+
+    const positiveRows = rawRows.filter(r => Number(r.availableNowQty) > 0);
+    if (positiveRows.length === 0) {
+      return { produce: [], cacheHits: 0 };
+    }
+
+    const produceIds = positiveRows.map(r => r.id);
+    const now = new Date();
+
+    const [photos, slots] = await Promise.all([
+      prisma.producePhoto.findMany({
+        where: { produceId: { in: produceIds } },
+        orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+        select: { id: true, produceId: true, publicUrl: true, thumbnailUrl: true, isPrimary: true },
+      }),
+      prisma.pickupSlot.findMany({
+        where: {
+          produceId: { in: produceIds },
+          isActive: true,
+          slotEnd: { gt: now },
+        },
+        orderBy: { slotStart: 'asc' },
+      }),
+    ]);
+
+    const photosByProduce = new Map<string, typeof photos>();
+    for (const ph of photos) {
+      const list = photosByProduce.get(ph.produceId) || [];
+      list.push(ph);
+      photosByProduce.set(ph.produceId, list);
+    }
+
+    const slotsByProduce = new Map<string, typeof slots>();
+    for (const s of slots) {
+      if (s.bookedCount < s.maxBookings) {
+        const list = slotsByProduce.get(s.produceId) || [];
+        list.push(s);
+        slotsByProduce.set(s.produceId, list);
+      }
+    }
+
+    let cacheHits = 0;
+    const enriched: CorridorProduceResult[] = [];
+    for (const row of positiveRows) {
+      const pLat = row.pickupLat ?? row.latitude;
+      const pLng = row.pickupLng ?? row.longitude;
+      const detour =
+        pLat !== null && pLng !== null && isValidCoordinates(pLat, pLng)
+          ? await getCachedDetourEstimate(
+              params.routeKeySalt,
+              validCoords,
+              params.routeDurationSeconds,
+              { lat: pLat, lng: pLng }
+            )
+          : {
+              detourDistanceMeters: Math.round(Number(row.distanceKm) * 2000),
+              detourDurationSeconds: Math.max(120, Math.round(Number(row.distanceKm) * 180)),
+              detourMinutes: Math.max(2, Math.round(Number(row.distanceKm) * 30) / 10),
+              pickupEtaMinutesFromStart: Math.round((Number(row.routeFraction) * params.routeDurationSeconds) / 60),
+              cacheHit: false,
+            };
+
+      if (detour.cacheHit) cacheHits += 1;
+
+      if (
+        typeof params.maxDetourMinutes === 'number' &&
+        detour.detourMinutes > params.maxDetourMinutes
+      ) {
+        continue;
+      }
+
+      const estimatedPickupTime = params.departureTime
+        ? new Date(params.departureTime.getTime() + detour.pickupEtaMinutesFromStart * 60_000).toISOString()
+        : null;
+
+      const produceSlots = (slotsByProduce.get(row.id) || []).map(s => ({
+        id: s.id,
+        slotStart: s.slotStart.toISOString(),
+        slotEnd: s.slotEnd.toISOString(),
+        maxBookings: s.maxBookings,
+        bookedCount: s.bookedCount,
+        remainingCapacity: s.maxBookings - s.bookedCount,
+      }));
+
+      enriched.push({
+        ...row,
+        distanceKm: Number(row.distanceKm),
+        availableNowQty: Number(row.availableNowQty),
+        routeFraction: Number(row.routeFraction),
+        detourDistanceMeters: detour.detourDistanceMeters,
+        detourDurationSeconds: detour.detourDurationSeconds,
+        detourMinutes: detour.detourMinutes,
+        pickupEtaMinutesFromStart: detour.pickupEtaMinutesFromStart,
+        estimatedPickupTime,
+        pickupInstructions: row.pickupInstructions,
+        photos: (photosByProduce.get(row.id) || []).map(ph => ({
+          id: ph.id,
+          publicUrl: ph.publicUrl,
+          thumbnailUrl: ph.thumbnailUrl,
+          isPrimary: ph.isPrimary,
+        })),
+        pickupSlots: produceSlots,
+      });
+    }
+
+    return { produce: enriched, cacheHits };
+  }
+
+  async adHocCorridorSearch(params: {
+    originLat: number;
+    originLng: number;
+    destinationLat: number;
+    destinationLng: number;
+    departureTime?: Date;
+    corridorRadiusKm: number;
+    crop?: string;
+    verifiedOnly?: boolean;
+    maxDetourMinutes?: number;
+  }) {
+    if (
+      !isValidCoordinates(params.originLat, params.originLng) ||
+      !isValidCoordinates(params.destinationLat, params.destinationLng)
+    ) {
+      throw new Error('INVALID_COORDINATES');
+    }
+
+    const route = await getCachedCorridorRoute(
+      { lat: params.originLat, lng: params.originLng },
+      { lat: params.destinationLat, lng: params.destinationLng }
+    );
+    const salt = `${params.originLat.toFixed(4)},${params.originLng.toFixed(4)}->${params.destinationLat.toFixed(4)},${params.destinationLng.toFixed(4)}`;
+    const result = await this.searchRouteCorridorProduce({
+      coordinates: route.coordinates,
+      routeDurationSeconds: route.durationSeconds,
+      routeKeySalt: salt,
+      corridorRadiusKm: params.corridorRadiusKm,
+      departureTime: params.departureTime,
+      crop: params.crop,
+      verifiedOnly: params.verifiedOnly,
+      maxDetourMinutes: params.maxDetourMinutes,
+    });
+
+    return {
+      route: {
+        distanceMeters: route.distanceMeters,
+        durationSeconds: route.durationSeconds,
+        encodedPolyline: route.encodedPolyline,
+        coordinates: route.coordinates,
+        provider: route.provider,
+        cacheHit: Boolean(route.cacheHit),
+        isSimulation: route.isSimulation,
+      },
+      detourCacheHits: result.cacheHits,
+      produce: result.produce,
+    };
   }
 }
 

@@ -14,7 +14,8 @@ export function Auth({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState<'FARMER' | 'BUYER' | 'FPO'>('FARMER');
+  const [role, setRole] = useState<'FARMER' | 'BUYER' | 'FPO' | 'TRAVELLER'>('FARMER');
+  const [registerAsTraveller, setRegisterAsTraveller] = useState(false);
   const [location, setLocation] = useState('');
   const [phone, setPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -93,7 +94,7 @@ export function Auth({
           email: trimmedEmail,
           password,
           name: trimmedName,
-          role,
+          role: registerAsTraveller ? 'TRAVELLER' : role === 'TRAVELLER' ? 'BUYER' : role,
           location: location.trim() || undefined,
         }
       });
@@ -218,6 +219,9 @@ export function Auth({
             <button type="button" className="btn light" onClick={() => autofill('fpo@demo.com')} style={{ fontSize: 12 }}>
               FPO Demo
             </button>
+            <button type="button" className="btn light" onClick={() => autofill('traveller@demo.com')} style={{ fontSize: 12 }}>
+              Traveller Demo
+            </button>
           </div>
         </div>
 
@@ -268,11 +272,28 @@ export function Auth({
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
                 <label htmlFor="auth-reg-role">Role</label>
-                <select id="auth-reg-role" value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO')}>
+                <select
+                  id="auth-reg-role"
+                  value={role === 'TRAVELLER' ? 'BUYER' : role}
+                  disabled={registerAsTraveller}
+                  onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO')}
+                >
                   <option value="FARMER">Farmer</option>
                   <option value="BUYER">Commercial Buyer</option>
                   <option value="FPO">Farmer Producer Org (FPO)</option>
                 </select>
+                <label
+                  htmlFor="auth-reg-traveller-toggle"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, fontWeight: 500, cursor: 'pointer' }}
+                >
+                  <input
+                    id="auth-reg-traveller-toggle"
+                    type="checkbox"
+                    checked={registerAsTraveller}
+                    onChange={e => setRegisterAsTraveller(e.target.checked)}
+                  />
+                  Sign up as Highway Traveller (Route-Pickup)
+                </label>
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
                 <label htmlFor="auth-reg-location">Location</label>
@@ -333,10 +354,11 @@ export function Auth({
                 </div>
                 <div className="field" style={{ marginBottom: 16 }}>
                   <label htmlFor="auth-otp-role">Role (for new accounts)</label>
-                  <select id="auth-otp-role" value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO')}>
+                  <select id="auth-otp-role" value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO' | 'TRAVELLER')}>
                     <option value="FARMER">Farmer</option>
                     <option value="BUYER">Commercial Buyer</option>
                     <option value="FPO">Farmer Producer Org (FPO)</option>
+                    <option value="TRAVELLER">Highway Traveller (Route Pickup)</option>
                   </select>
                 </div>
                 <button type="submit" className="btn" style={{ width: '100%' }} disabled={loading}>

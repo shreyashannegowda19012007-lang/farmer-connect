@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.2.0
+  version: 1.3.0
   description: |
-    Farmer Connect supply-chain coordination API (Phase 2 Supply Side on PostgreSQL + PostGIS foundation).
-    Payments, Escrow Ledger, Matching, KYC Sandbox checks, and AI insights remain simulated/sandbox modules until live production credentials are configured.
+    Farmer Connect supply-chain and highway route-pickup coordination API (Phase 3 Traveller Experience & Booking on PostgreSQL + PostGIS + Redis foundation).
+    Payments, Escrow Ledger, Matching, KYC Sandbox checks, Directions simulation, and AI insights remain simulated/sandbox modules until live production credentials are configured.
 servers:
   - url: http://localhost:3001
     description: Local Development Server
@@ -26,7 +26,19 @@ components:
       enum: [OPEN, FULFILLED, CANCELLED]
     OrderStatus:
       type: string
-      enum: [PENDING, CONFIRMED, PROCESSING, PICKUP, IN_TRANSIT, DELIVERED, CANCELLED]
+      enum: [PENDING, RESERVED, CONFIRMED, PROCESSING, PICKUP, READY_FOR_PICKUP, IN_TRANSIT, PICKED_UP, DELIVERED, NO_SHOW, CANCELLED]
+    FulfillmentMode:
+      type: string
+      enum: [B2B_DELIVERY, ROUTE_PICKUP]
+    VehicleType:
+      type: string
+      enum: [TWO_WHEELER, HATCHBACK, SEDAN, SUV, VAN, OTHER]
+    TripStatus:
+      type: string
+      enum: [PLANNED, ACTIVE, COMPLETED, CANCELLED]
+    ReservationStatus:
+      type: string
+      enum: [ACTIVE, CONVERTED, EXPIRED, RELEASED]
     PaymentStatus:
       type: string
       enum: [PENDING, AUTHORIZED, CAPTURED, FAILED, REFUNDED, CANCELLED]
@@ -79,6 +91,17 @@ components:
         - FPO_MEMBER_ADDED
         - FPO_MEMBER_REMOVED
         - MEDIA_UPLOADED
+        - TRAVELLER_PROFILE_UPDATED
+        - TRIP_CREATED
+        - TRIP_UPDATED
+        - TRIP_CANCELLED
+        - CART_RESERVED
+        - BOOKING_CHECKOUT
+        - RESERVATION_EXPIRED
+        - RESERVATION_RELEASED
+        - HANDOVER_OTP_GENERATED
+        - HANDOVER_CONFIRMED
+        - ORDER_NO_SHOW
     ErrorResponse:
       type: object
       required: [success, message]
@@ -1053,3 +1076,238 @@ paths:
       responses:
         '200': { description: Binary private document stream (Cache-Control no-store) }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/travellers/me/profile:
+    get:
+      summary: Fetch authenticated Traveller default vehicle and contact profile
+      tags: [Travellers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Traveller profile }
+    put:
+      summary: Create or update Traveller default vehicle and contact profile
+      tags: [Travellers]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Traveller profile saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/trips:
+    post:
+      summary: Create a planned highway Trip with PostGIS routeGeo LineString
+      tags: [Trips]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [originName, originLat, originLng, destinationName, destinationLat, destinationLng, departureTime]
+              properties:
+                originName: { type: string }
+                originLat: { type: number }
+                originLng: { type: number }
+                destinationName: { type: string }
+                destinationLat: { type: number }
+                destinationLng: { type: number }
+                departureTime: { type: string, format: date-time }
+                vehicleType: { $ref: '#/components/schemas/VehicleType' }
+                corridorRadiusKm: { type: number, minimum: 1, maximum: 50 }
+      responses:
+        '201': { description: Trip created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/trips/mine:
+    get:
+      summary: List Trips owned by the authenticated Traveller
+      tags: [Trips]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Traveller trips list }
+  /api/trips/{id}:
+    get:
+      summary: Fetch a specific Trip (owner or ADMIN)
+      tags: [Trips]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Trip details }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Update a Trip and recompute PostGIS routeGeo if endpoints changed
+      tags: [Trips]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Trip updated }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Cancel a Trip
+      tags: [Trips]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Trip cancelled }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/trips/{id}/corridor-produce:
+    get:
+      summary: Search available produce along a saved Trip corridor using PostGIS ST_DWithin and ST_LineLocatePoint
+      tags: [Trips, Geo]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: query, name: crop, schema: { type: string } }
+        - { in: query, name: verifiedOnly, schema: { type: boolean } }
+        - { in: query, name: maxDetourMinutes, schema: { type: number } }
+      responses:
+        '200': { description: Ordered corridor produce listings with ETA and detour estimates }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/geo/corridor-search:
+    post:
+      summary: Ad-hoc PostGIS route corridor search subtracting active unexpired StockReservations
+      tags: [Geo]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [originLat, originLng, destinationLat, destinationLng]
+              properties:
+                originLat: { type: number }
+                originLng: { type: number }
+                destinationLat: { type: number }
+                destinationLng: { type: number }
+                departureTime: { type: string, format: date-time }
+                corridorRadiusKm: { type: number }
+                crop: { type: string }
+                verifiedOnly: { type: boolean }
+                maxDetourMinutes: { type: number }
+      responses:
+        '200': { description: Route geometry and matched corridor produce }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /api/produce/{produceId}/slots:
+    get:
+      summary: List active pickup time slots for a produce listing
+      tags: [Produce, Bookings]
+      parameters:
+        - { in: path, name: produceId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Active pickup slots }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      summary: Create highway pickup time slots for a produce listing (owning Farmer, FPO, or Admin)
+      tags: [Produce, Bookings]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: produceId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Slots created }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/cart:
+    get:
+      summary: Fetch authenticated user route-pickup cart and active Redis stock reservations
+      tags: [Cart]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Cart items and active reservations }
+    delete:
+      summary: Clear route cart and release active pre-checkout stock holds
+      tags: [Cart]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Cart cleared }
+  /api/cart/items:
+    post:
+      summary: Add or update produce quantity and optional pickup slot in route cart
+      tags: [Cart]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Cart updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/cart/items/{itemId}:
+    delete:
+      summary: Remove a single item from the route cart
+      tags: [Cart]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: itemId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Removed }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/cart/reserve:
+    post:
+      summary: Atomically reserve cart stock using sorted Redis locks and PostgreSQL row locks with TTL
+      tags: [Cart, Bookings]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Stock reserved with TTL }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/bookings/checkout:
+    post:
+      summary: Convert cart or active reservations into a BookingGroup and ROUTE_PICKUP orders in RESERVED status
+      tags: [Bookings]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Route-pickup booking created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/orders/{id}/handover:
+    get:
+      summary: Fetch OTP and QR handover pass for a ROUTE_PICKUP order (owning TRAVELLER or ADMIN)
+      tags: [Orders, Handover]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Handover OTP and qrToken }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/orders/{id}/handover/confirm:
+    post:
+      summary: Verify Traveller 6-digit OTP or qrToken to mark ROUTE_PICKUP order PICKED_UP (FARMER, FPO, ADMIN)
+      tags: [Orders, Handover]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                otp: { type: string }
+                qrToken: { type: string }
+                notes: { type: string }
+      responses:
+        '200': { description: Handover verified and order PICKED_UP }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { description: Too many invalid attempts }
+  /api/orders/{id}/no-show:
+    post:
+      summary: Mark confirmed route-pickup order as NO_SHOW after pickup window closes and restock inventory
+      tags: [Orders, Handover]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Order marked NO_SHOW }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/reservations/sweep:
+    post:
+      summary: Manually sweep expired stock reservations and restore unclaimed inventory (ADMIN only)
+      tags: [Admin, Bookings]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Expired reservations swept }
+        '403': { $ref: '#/components/responses/Forbidden' }

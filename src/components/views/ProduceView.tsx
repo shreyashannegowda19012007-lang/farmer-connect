@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Camera, CheckCircle2, Edit2, MapPin, ShieldAlert, Trash2, Upload, X } from 'lucide-react';
+import { Camera, CheckCircle2, Clock, Edit2, MapPin, ShieldAlert, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '../../lib/api';
 import { useI18n } from '../../i18n/I18nContext';
 import { formatTier, formatUnit } from '../../i18n/translations';
-import { FpoMembership, ListingTier, Produce, ProduceUnit, User } from '../../types';
+import { FpoMembership, ListingTier, PickupSlot, Produce, ProduceUnit, User } from '../../types';
 import { VoiceHintButton } from '../VoiceHintButton';
 
 function getLocalDateString(): string {
@@ -54,6 +54,55 @@ export function ProduceView({
   const [makePrimary, setMakePrimary] = useState(true);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState('');
+
+  // Pickup slots manager modal state
+  const [slotModalProduce, setSlotModalProduce] = useState<Produce | null>(null);
+  const [produceSlots, setProduceSlots] = useState<PickupSlot[]>([]);
+  const [slotStartInput, setSlotStartInput] = useState('');
+  const [slotEndInput, setSlotEndInput] = useState('');
+  const [slotMaxBookings, setSlotMaxBookings] = useState('5');
+  const [slotBusy, setSlotBusy] = useState(false);
+  const [slotError, setSlotError] = useState('');
+
+  const openSlotsModal = async (produce: Produce) => {
+    setSlotModalProduce(produce);
+    setSlotError('');
+    const tomorrow = new Date(Date.now() + 24 * 3600_000);
+    const localStart = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000);
+    const localEnd = new Date(localStart.getTime() + 2 * 3600_000);
+    setSlotStartInput(localStart.toISOString().slice(0, 16));
+    setSlotEndInput(localEnd.toISOString().slice(0, 16));
+    try {
+      const res = await apiFetch(`/produce/${produce.id}/slots`);
+      setProduceSlots(res.data?.slots || []);
+    } catch (e: any) {
+      setSlotError(e.message || 'Failed to load pickup slots');
+      setProduceSlots([]);
+    }
+  };
+
+  const handleAddPickupSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!slotModalProduce) return;
+    setSlotError('');
+    setSlotBusy(true);
+    try {
+      await apiFetch(`/produce/${slotModalProduce.id}/slots`, {
+        method: 'POST',
+        data: {
+          slotStart: new Date(slotStartInput).toISOString(),
+          slotEnd: new Date(slotEndInput).toISOString(),
+          maxBookings: Number(slotMaxBookings) || 5,
+        },
+      });
+      const res = await apiFetch(`/produce/${slotModalProduce.id}/slots`);
+      setProduceSlots(res.data?.slots || []);
+    } catch (e: any) {
+      setSlotError(e.message || 'Failed to add pickup slot');
+    } finally {
+      setSlotBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (user.role === 'FPO') {
@@ -446,6 +495,14 @@ export function ProduceView({
                               type="button"
                               className="btn light"
                               style={{ padding: '4px 8px', fontSize: 11 }}
+                              onClick={() => openSlotsModal(p)}
+                            >
+                              <Clock size={12} /> Slots
+                            </button>
+                            <button
+                              type="button"
+                              className="btn light"
+                              style={{ padding: '4px 8px', fontSize: 11 }}
                               onClick={() => onEdit(p)}
                             >
                               <Edit2 size={12} /> {t('common.edit')}
@@ -532,6 +589,65 @@ export function ProduceView({
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Pickup Slots Modal */}
+      {slotModalProduce && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="slot-mgr-title">
+          <div className="modal-box" style={{ maxWidth: 540 }}>
+            <div className="modal-header">
+              <h3 id="slot-mgr-title">Pickup Slots: {slotModalProduce.crop}</h3>
+              <button type="button" className="close-btn" aria-label="Close slots modal" onClick={() => setSlotModalProduce(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {slotError && (
+              <div className="alert-box error" role="alert" style={{ marginBottom: 12 }}>
+                <span>{slotError}</span>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gap: 8, marginBottom: 16 }}>
+              {produceSlots.length === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>No highway pickup slots configured yet.</p>
+              ) : (
+                produceSlots.map(s => (
+                  <div key={s.id} style={{ border: '1px solid #dfe6e0', borderRadius: 6, padding: '8px 10px', display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                    <span>
+                      {new Date(s.slotStart).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} –{' '}
+                      {new Date(s.slotEnd).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                    <span className="badge blue">Booked {s.bookedCount}/{s.maxBookings}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form onSubmit={handleAddPickupSlot} style={{ display: 'grid', gap: 10 }}>
+              <div className="formgrid">
+                <div className="field">
+                  <label htmlFor="slot-start-input">Slot Start</label>
+                  <input id="slot-start-input" type="datetime-local" required value={slotStartInput} onChange={e => setSlotStartInput(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="slot-end-input">Slot End</label>
+                  <input id="slot-end-input" type="datetime-local" required value={slotEndInput} onChange={e => setSlotEndInput(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="slot-max-input">Max Traveller Bookings</label>
+                  <input id="slot-max-input" type="number" min="1" max="100" required value={slotMaxBookings} onChange={e => setSlotMaxBookings(e.target.value)} />
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn light" onClick={() => setSlotModalProduce(null)}>Close</button>
+                <button type="submit" className="btn" disabled={slotBusy}>
+                  {slotBusy ? 'Saving...' : 'Add Pickup Slot'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

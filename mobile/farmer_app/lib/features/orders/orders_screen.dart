@@ -55,6 +55,61 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
   }
 
+  Future<void> _confirmHandoverDialog(FarmerOrderModel order) async {
+    final t = widget.localeController.t;
+    final ctrl = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(t('confirm_handover')),
+        content: TextField(
+          key: Key('handover_input_${order.id}'),
+          controller: ctrl,
+          decoration: InputDecoration(
+            labelText: t('enter_otp_or_qr'),
+            hintText: 'e.g. 482910 or fc_qr_...',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          ElevatedButton(
+            key: Key('handover_submit_${order.id}'),
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('Verify'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (code == null || code.isEmpty) return;
+
+    try {
+      final isNumericOtp = RegExp(r'^\d{6}$').hasMatch(code);
+      await widget.repository.confirmHandover(
+        order.id,
+        otp: isNumericOtp ? code : null,
+        qrToken: isNumericOtp ? null : code,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(t('handover_success'))),
+        );
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _markNoShow(FarmerOrderModel order) async {
+    try {
+      await widget.repository.markNoShow(order.id, reason: 'Traveller did not arrive within pickup window');
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.localeController.t;
@@ -83,17 +138,52 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(order.crop, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                          Expanded(
+                            child: Text(order.crop, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                          ),
+                          if (order.isRoutePickup)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: Chip(
+                                label: Text(t('route_pickup'), style: const TextStyle(fontSize: 11)),
+                                backgroundColor: const Color(0xFFE6F4EA),
+                              ),
+                            ),
                           Chip(label: Text(order.status)),
                         ],
                       ),
-                      Text('Buyer: ${order.buyerName}${order.buyerLocation != null ? ' (${order.buyerLocation})' : ''}'),
+                      Text('${order.isRoutePickup ? 'Traveller' : 'Buyer'}: ${order.buyerName}${order.buyerLocation != null ? ' (${order.buyerLocation})' : ''}'),
                       Text('${order.agreedQuantity} ${order.unit} @ ₹${order.agreedPrice}/${order.unit} = ₹${order.totalInr.toStringAsFixed(0)}'),
-                      if (next != null) ...[
+                      if (order.tripRouteLabel != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text('Route: ${order.tripRouteLabel}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                        ),
+                      if (next != null || order.canConfirmHandover || order.canMarkNoShow) ...[
                         const SizedBox(height: 10),
-                        ElevatedButton(
-                          onPressed: () => _advance(order),
-                          child: Text('${t('advance_order')}: $next'),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (next != null)
+                              ElevatedButton(
+                                onPressed: () => _advance(order),
+                                child: Text('${t('advance_order')}: $next'),
+                              ),
+                            if (order.canConfirmHandover)
+                              ElevatedButton.icon(
+                                key: Key('handover_btn_${order.id}'),
+                                onPressed: () => _confirmHandoverDialog(order),
+                                icon: const Icon(Icons.qr_code_scanner, size: 18),
+                                label: Text(t('confirm_handover')),
+                              ),
+                            if (order.canMarkNoShow)
+                              OutlinedButton(
+                                key: Key('noshow_btn_${order.id}'),
+                                onPressed: () => _markNoShow(order),
+                                child: Text(t('mark_no_show')),
+                              ),
+                          ],
                         ),
                       ],
                     ],

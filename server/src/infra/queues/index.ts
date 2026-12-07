@@ -10,11 +10,19 @@ export interface NotificationJobData {
     | 'OTP_DISPATCH'
     | 'KYC_SUBMITTED'
     | 'KYC_APPROVED'
-    | 'KYC_REJECTED';
+    | 'KYC_REJECTED'
+    | 'BOOKING_RESERVED'
+    | 'HANDOVER_CONFIRMED'
+    | 'ORDER_NO_SHOW';
   orderId?: string;
   status?: string;
   recipientId?: string;
   message: string;
+}
+
+export interface ReservationSweepJobData {
+  reason: 'RESERVATION_TTL' | 'MANUAL_SWEEP';
+  reservationId?: string;
 }
 
 export interface ReconciliationReport {
@@ -34,7 +42,15 @@ let notificationsQueue: Queue<NotificationJobData> | null = null;
 let payoutsQueue: Queue<Record<string, unknown>> | null = null;
 let reconciliationQueue: Queue<Record<string, unknown>, ReconciliationReport> | null = null;
 let aiJobsQueue: Queue<Record<string, unknown>> | null = null;
+let reservationsQueue: Queue<ReservationSweepJobData> | null = null;
 let reconciliationEvents: QueueEvents | null = null;
+
+export type ReservationSweeperHandler = () => Promise<{ expiredReservations: number; expiredOrders: number }>;
+let reservationSweeperHandler: ReservationSweeperHandler | null = null;
+
+export function registerReservationSweeper(handler: ReservationSweeperHandler) {
+  reservationSweeperHandler = handler;
+}
 
 const activeWorkers: Worker[] = [];
 
@@ -61,8 +77,8 @@ export async function runReconciliationCheck(): Promise<ReconciliationReport> {
     if (released && (!locked || released.amount !== locked.amount)) {
       discrepancies.push(`Payment ${payment.id}: ESCROW_RELEASED mismatch with ESCROW_LOCKED`);
     }
-    if (released && payment.order.status !== 'DELIVERED') {
-      discrepancies.push(`Payment ${payment.id}: ESCROW_RELEASED on non-DELIVERED order ${payment.orderId}`);
+    if (released && payment.order.status !== 'DELIVERED' && payment.order.status !== 'PICKED_UP') {
+      discrepancies.push(`Payment ${payment.id}: ESCROW_RELEASED on non-DELIVERED/PICKED_UP order ${payment.orderId}`);
     }
     if (cancelled && (!locked || cancelled.amount !== locked.amount)) {
       discrepancies.push(`Payment ${payment.id}: ESCROW_CANCELLED mismatch with ESCROW_LOCKED`);
@@ -99,7 +115,10 @@ function getOrCreateQueues() {
   if (!aiJobsQueue) {
     aiJobsQueue = new Queue<Record<string, unknown>>('ai-jobs', { connection: queueConnection });
   }
-  return { notificationsQueue, payoutsQueue, reconciliationQueue, aiJobsQueue };
+  if (!reservationsQueue) {
+    reservationsQueue = new Queue<ReservationSweepJobData>('reservations', { connection: queueConnection });
+  }
+  return { notificationsQueue, payoutsQueue, reconciliationQueue, aiJobsQueue, reservationsQueue };
 }
 
 export function startWorkers(): void {
@@ -145,11 +164,39 @@ export function startWorkers(): void {
     { connection: queueConnection }
   );
 
-  for (const w of [notifWorker, payoutWorker, reconciliationWorker, aiWorker]) {
+  const reservationWorker = new Worker<ReservationSweepJobData>(
+    'reservations',
+    async job => {
+      logger.debug({ jobId: job.id, reason: job.data.reason }, 'Running reservation expiry sweep');
+      if (reservationSweeperHandler) {
+        return await reservationSweeperHandler();
+      }
+      return { expiredReservations: 0, expiredOrders: 0 };
+    },
+    { connection: queueConnection }
+  );
+
+  for (const w of [notifWorker, payoutWorker, reconciliationWorker, aiWorker, reservationWorker]) {
     w.on('error', err => {
       logger.warn({ err: err.message }, 'BullMQ worker error');
     });
     activeWorkers.push(w);
+  }
+}
+
+export async function scheduleReservationExpiry(reservationId: string, delayMs: number): Promise<void> {
+  if (ENV.NODE_ENV === 'test' || process.env.NODE_ENV === 'test') {
+    return;
+  }
+  try {
+    const { reservationsQueue: q } = getOrCreateQueues();
+    await q.add(
+      'expire-reservation',
+      { reason: 'RESERVATION_TTL', reservationId },
+      { delay: Math.max(1000, delayMs), removeOnComplete: 50, removeOnFail: 20 }
+    );
+  } catch (err: any) {
+    logger.warn({ err: err?.message }, 'Failed to schedule reservation expiry job');
   }
 }
 
@@ -200,7 +247,7 @@ export async function closeQueues(): Promise<void> {
     reconciliationEvents = null;
   }
 
-  for (const q of [notificationsQueue, payoutsQueue, reconciliationQueue, aiJobsQueue]) {
+  for (const q of [notificationsQueue, payoutsQueue, reconciliationQueue, aiJobsQueue, reservationsQueue]) {
     if (q) {
       await q.close().catch(() => {});
     }
@@ -209,4 +256,5 @@ export async function closeQueues(): Promise<void> {
   payoutsQueue = null;
   reconciliationQueue = null;
   aiJobsQueue = null;
+  reservationsQueue = null;
 }

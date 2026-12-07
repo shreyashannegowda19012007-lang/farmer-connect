@@ -45,7 +45,7 @@ class AuthRepository {
   }) async {
     final res = await _api.postJson('/auth/otp/verify', {
       'phone': phone,
-      'otp': otp,
+      'code': otp,
       'role': role,
       if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
     });

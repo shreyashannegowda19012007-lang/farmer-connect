@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3, Box, Check, ClipboardList, Leaf,
-  LineChart, LogOut, Menu, ScanLine, ShoppingCart,
+  LineChart, LogOut, Menu, Navigation, ScanLine, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck, UserCheck
 } from 'lucide-react';
 import { apiFetch, apiUpload, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
@@ -29,6 +29,8 @@ import { QualityView } from './components/views/QualityView';
 import { OnboardingView } from './components/views/OnboardingView';
 import { AdminKycView } from './components/views/AdminKycView';
 import { FpoMembersView } from './components/views/FpoMembersView';
+import { TravellerTripsView } from './components/views/TravellerTripsView';
+import { TravellerCartView } from './components/views/TravellerCartView';
 
 interface NavItem {
   key: string;
@@ -77,6 +79,8 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   ],
   TRAVELLER: [
     { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
+    { key: 'nav.trips', label: 'My Trips & Route Search', path: '/trips' },
+    { key: 'nav.cart', label: 'Route Cart & Booking', path: '/cart' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
   ],
 };
@@ -85,6 +89,8 @@ const icons: Record<string, typeof Box> = {
   '/dashboard': BarChart3,
   '/onboarding': UserCheck,
   '/fpo/members': Users,
+  '/trips': Navigation,
+  '/cart': ShoppingCart,
   '/produce': Sprout,
   '/find-produce': ShoppingCart,
   '/matches': Users,
@@ -244,6 +250,8 @@ function DashboardShell({
       fetchReqsMine();
       fetchOrders();
       fetchMatches();
+    } else if (role === 'TRAVELLER') {
+      fetchOrders();
     } else if (role === 'ADMIN') {
       fetchOrders();
       fetchEscrowLedger();
@@ -417,7 +425,7 @@ function DashboardShell({
     }
   };
 
-  const handleAdvanceStatus = async (orderId: string, currentStatus: string) => {
+  const handleAdvanceStatus = async (orderId: string, currentStatus: string, targetStatus?: string) => {
     setErrorMsg('');
     setSuccessMsg('');
     const nextStatus: Record<string, string> = {
@@ -427,7 +435,7 @@ function DashboardShell({
       PICKUP: 'IN_TRANSIT',
       IN_TRANSIT: 'DELIVERED'
     };
-    const status = nextStatus[currentStatus];
+    const status = targetStatus || nextStatus[currentStatus];
     if (!status) return;
     try {
       setLoading(true);
@@ -455,8 +463,12 @@ function DashboardShell({
           setSuccessMsg('Order cancelled, inventory restocked, and payments/escrow settled.');
           await Promise.all([
             fetchOrders(),
-            role === 'ADMIN' ? fetchEscrowLedger() : Promise.resolve(),
-            role === 'BUYER' ? Promise.all([fetchProduceAll(), fetchReqsMine(), fetchMatches()]) : fetchProduceMine(),
+            role === 'ADMIN' ? Promise.all([fetchEscrowLedger(), fetchProduceAll()]) : Promise.resolve(),
+            role === 'BUYER'
+              ? Promise.all([fetchProduceAll(), fetchReqsMine(), fetchMatches()])
+              : role === 'FARMER' || role === 'FPO'
+                ? fetchProduceMine()
+                : Promise.resolve(),
           ]);
         } catch (e: any) {
           setErrorMsg(e.message);
@@ -665,15 +677,38 @@ function DashboardShell({
             }
           />
           <Route
+            path="/trips"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['TRAVELLER']}>
+                <TravellerTripsView onGoToCart={() => navigateTo('/cart')} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/cart"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['TRAVELLER']}>
+                <TravellerCartView
+                  onBrowseTrips={() => navigateTo('/trips')}
+                  onCheckoutComplete={async () => {
+                    await fetchOrders();
+                    navigateTo('/orders', true);
+                  }}
+                />
+              </RoleRoute>
+            }
+          />
+          <Route
             path="/orders"
             element={
-              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'ADMIN']}>
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'TRAVELLER', 'ADMIN']}>
                 <OrdersView
                   orders={orders}
                   role={role}
                   loading={loading}
                   onAdvanceStatus={handleAdvanceStatus}
                   onCancelOrder={handleCancelOrder}
+                  onOrderMutated={fetchOrders}
                   onEscrowReleased={() => {
                     fetchOrders();
                     if (role === 'ADMIN') fetchEscrowLedger();

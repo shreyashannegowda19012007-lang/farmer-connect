@@ -1,0 +1,344 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:traveller_app/core/api_client.dart';
+import 'package:traveller_app/core/token_storage.dart';
+import 'package:traveller_app/features/corridor_search/corridor_repository.dart';
+import 'package:traveller_app/l10n/app_strings.dart';
+import 'package:traveller_app/main.dart';
+
+typedef DioHandler = Future<ResponseBody> Function(RequestOptions options);
+
+class MockDioAdapter implements HttpClientAdapter {
+  MockDioAdapter(this.handler);
+
+  final DioHandler handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    return handler(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ResponseBody jsonResponse(Map<String, dynamic> body, [int statusCode = 200]) {
+  return ResponseBody.fromString(
+    jsonEncode(body),
+    statusCode,
+    headers: {
+      Headers.contentTypeHeader: ['application/json; charset=utf-8'],
+    },
+  );
+}
+
+void main() {
+  group('TravellerApiClient Dio JWT & Refresh Interceptor', () {
+    test('automatically refreshes expired JWT on 401 and retries original request', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'expired-t', refreshToken: 'rt-1'));
+      var tripCalls = 0;
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/trips/mine') {
+          tripCalls++;
+          if (tripCalls == 1) {
+            return jsonResponse({'success': false, 'message': 'Expired'}, 401);
+          }
+          expect(opts.headers['Authorization'], 'Bearer fresh-t');
+          return jsonResponse({'success': true, 'data': {'trips': []}});
+        }
+        if (opts.path == '/auth/refresh') {
+          return jsonResponse({
+            'success': true,
+            'data': {'token': 'fresh-t', 'refreshToken': 'rt-2'},
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+      final res = await api.getJson('/trips/mine');
+      expect(res['success'], isTrue);
+      expect(tripCalls, 2);
+      expect((await storage.readTokens())?.accessToken, 'fresh-t');
+    });
+
+    test('CorridorRepository parses route provider, detour minutes, ETA, and PickupSlots', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt'));
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/trips/trip-1/corridor-produce') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'route': {'provider': 'mock', 'isSimulation': true},
+              'produce': [
+                {
+                  'id': 'prod-1',
+                  'crop': 'Mango',
+                  'unit': 'KG',
+                  'expectedPrice': 95,
+                  'availableNowQty': 80,
+                  'minOrderQty': 2,
+                  'location': 'Channapatna NH-275',
+                  'pickupPointName': 'Channapatna Layby',
+                  'supplierName': 'Channapatna Orchards',
+                  'supplierVerified': true,
+                  'distanceKm': 0.8,
+                  'detourMinutes': 3.5,
+                  'pickupEtaMinutesFromStart': 42,
+                  'pickupSlots': [
+                    {
+                      'id': 'slot-1',
+                      'slotStart': '2026-12-10T07:00:00.000Z',
+                      'slotEnd': '2026-12-10T10:00:00.000Z',
+                      'remainingCapacity': 4,
+                    }
+                  ],
+                }
+              ],
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+      final repo = CorridorRepository(apiClient: api);
+      final res = await repo.searchAlongTrip(tripId: 'trip-1', verifiedOnly: true);
+      expect(res.produce.length, 1);
+      expect(res.produce.first.detourMinutes, 3.5);
+      expect(res.produce.first.pickupEtaMinutesFromStart, 42);
+      expect(res.produce.first.pickupSlots.first.remainingCapacity, 4);
+    });
+
+    test('AppLocaleController switches EN -> HI -> KN', () {
+      final ctrl = AppLocaleController();
+      expect(ctrl.t('tab_trips'), 'Trips');
+      ctrl.setLang(AppLang.hi);
+      expect(ctrl.t('tab_trips'), 'यात्राएं');
+      ctrl.setLang(AppLang.kn);
+      expect(ctrl.t('tab_trips'), 'ಪ್ರಯಾಣಗಳು');
+    });
+  });
+
+  group('TravellerConnectApp Widget Flows', () {
+    testWidgets('OTP sign-in -> Create NH275 Trip -> Corridor -> Cart Reserve & Checkout -> OTP/QR Handover Pass', (tester) async {
+      final storage = MemoryTokenStorage();
+      final cartItems = <Map<String, dynamic>>[];
+      DateTime? reservedExpiry;
+      final orders = <Map<String, dynamic>>[];
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/auth/otp/request') {
+          return jsonResponse({'success': true, 'data': {'devOtp': '654321'}});
+        }
+        if (opts.path == '/auth/otp/verify') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'token': 'trav-jwt',
+              'refreshToken': 'trav-rt',
+              'user': {'id': 'u-trav', 'name': 'Ananya Traveller', 'role': 'TRAVELLER'},
+            },
+          });
+        }
+        if (opts.path == '/trips/mine') {
+          return jsonResponse({'success': true, 'data': {'trips': []}});
+        }
+        if (opts.path == '/trips' && opts.method == 'POST') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'trip': {
+                'id': 'trip-nh275',
+                'originName': 'Bengaluru Majestic',
+                'originLat': 12.9716,
+                'originLng': 77.5946,
+                'destinationName': 'Mysuru Palace',
+                'destinationLat': 12.2958,
+                'destinationLng': 76.6394,
+                'departureTime': '2026-12-10T06:00:00.000Z',
+                'vehicleType': 'SUV',
+                'corridorRadiusKm': 10,
+                'routeDistanceMeters': 145000,
+                'routeDurationSeconds': 9000,
+                'status': 'PLANNED',
+              }
+            },
+          }, 201);
+        }
+        if (opts.path == '/trips/trip-nh275/corridor-produce') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'route': {'provider': 'mock', 'isSimulation': true},
+              'produce': [
+                {
+                  'id': 'prod-mango',
+                  'crop': 'Mango',
+                  'unit': 'KG',
+                  'expectedPrice': 95,
+                  'availableNowQty': 50,
+                  'minOrderQty': 2,
+                  'location': 'Channapatna',
+                  'pickupPointName': 'Channapatna Layby',
+                  'supplierName': 'Orchards',
+                  'supplierVerified': true,
+                  'distanceKm': 0.5,
+                  'detourMinutes': 3.0,
+                  'pickupEtaMinutesFromStart': 40,
+                  'pickupSlots': [
+                    {
+                      'id': 'slot-m1',
+                      'slotStart': '2026-12-10T07:00:00.000Z',
+                      'slotEnd': '2026-12-10T10:00:00.000Z',
+                      'remainingCapacity': 5,
+                    }
+                  ],
+                }
+              ],
+            },
+          });
+        }
+        if (opts.path == '/cart/items' && opts.method == 'POST') {
+          cartItems.add({
+            'id': 'ci-1',
+            'produceId': 'prod-mango',
+            'quantity': 2,
+            'unitPrice': 95,
+            'availableNowQty': 50,
+            'lineTotalPaise': 19000,
+            'pickupSlotId': 'slot-m1',
+            'produce': {'crop': 'Mango', 'unit': 'KG', 'pickupPointName': 'Channapatna Layby'},
+          });
+          return jsonResponse({'success': true, 'data': {'item': cartItems.last}}, 201);
+        }
+        if (opts.path == '/cart' && opts.method == 'GET') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'items': cartItems,
+              'activeReservations': reservedExpiry != null ? [{'id': 'res-1'}] : [],
+              'totalAmountPaise': cartItems.fold<int>(0, (s, e) => s + (e['lineTotalPaise'] as int)),
+              'expiresAt': reservedExpiry?.toIso8601String(),
+            },
+          });
+        }
+        if (opts.path == '/cart/reserve') {
+          reservedExpiry = DateTime.now().add(const Duration(minutes: 15));
+          return jsonResponse({
+            'success': true,
+            'data': {'expiresAt': reservedExpiry!.toIso8601String()},
+          }, 201);
+        }
+        if (opts.path == '/bookings/checkout') {
+          cartItems.clear();
+          reservedExpiry = null;
+          orders.add({
+            'id': 'ord-p3-1',
+            'agreedQuantity': 2,
+            'agreedPrice': 95,
+            'status': 'READY_FOR_PICKUP',
+            'fulfillmentMode': 'ROUTE_PICKUP',
+            'produce': {'crop': 'Mango', 'unit': 'KG', 'pickupPointName': 'Channapatna Layby'},
+            'supplier': {'name': 'Orchards'},
+          });
+          return jsonResponse({'success': true, 'data': {'orders': orders}}, 201);
+        }
+        if (opts.path == '/orders/mine') {
+          return jsonResponse({'success': true, 'data': {'orders': orders}});
+        }
+        if (opts.path == '/orders/ord-p3-1/handover') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'handover': {
+                'orderId': 'ord-p3-1',
+                'status': 'READY_FOR_PICKUP',
+                'otp': '847291',
+                'qrToken': 'fc:handover:ord-p3-1:mocktoken',
+                'pickupPointName': 'Channapatna Layby',
+              }
+            },
+          });
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+
+      await tester.pumpWidget(TravellerConnectApp(apiClient: api, tokenStorage: storage));
+      await tester.pumpAndSettle();
+
+      // OTP Sign-In
+      await tester.tap(find.byKey(const Key('trav_send_otp_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sandbox Dev OTP: 654321'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('trav_otp_input')), '654321');
+      await tester.tap(find.byKey(const Key('trav_verify_otp_btn')));
+      await tester.pumpAndSettle();
+
+      // Plan & Create NH275 Trip
+      await tester.tap(find.byKey(const Key('create_trip_btn')));
+      await tester.pumpAndSettle();
+
+      // Corridor search shows detour & ETA
+      expect(find.text('Mango'), findsOneWidget);
+      expect(find.text('~3.0 min detour'), findsOneWidget);
+      expect(find.text('ETA +40m'), findsOneWidget);
+
+      // Scroll Add to Cart into view above NavigationBar and tap
+      await tester.ensureVisible(find.byKey(const Key('add_cart_Mango')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('add_cart_Mango')));
+      await tester.pumpAndSettle();
+
+      // Reserve Stock (15m Lock) + verify simulation notice + countdown
+      expect(find.textContaining('SIMULATION MODE'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('reserve_cart_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('reserve_cart_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Atomic Stock Reservation Active'), findsOneWidget);
+
+      // Checkout Booking -> Bookings tab shows order & OTP/QR Handover Pass
+      await tester.ensureVisible(find.byKey(const Key('checkout_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('checkout_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('READY_FOR_PICKUP'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('show_pass_ord-p3-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('show_pass_ord-p3-1')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(QrImageView));
+      await tester.pumpAndSettle();
+      expect(find.text('OTP: 847291'), findsOneWidget);
+      expect(find.byType(QrImageView), findsOneWidget);
+    });
+  });
+}

@@ -7,7 +7,7 @@ import { isNonEmptyString, isValidUUID } from '../../utils/validation';
 
 const router = Router();
 
-router.post('/lock', authenticate, authorize(['BUYER']), async (req, res) => {
+router.post('/lock', authenticate, authorize(['BUYER', 'TRAVELLER']), async (req, res) => {
   try {
     const { paymentId, idempotencyKey } = req.body ?? {};
     if (!isValidUUID(paymentId) || !isNonEmptyString(idempotencyKey)) {
@@ -54,7 +54,7 @@ router.post('/release', authenticate, authorize(['ADMIN']), async (req, res) => 
     if (error.message === 'ESCROW_ALREADY_RELEASED') return res.status(400).json({ success: false, message: 'Escrow already released' });
     if (error.message === 'PAYMENT_NOT_CAPTURED') return res.status(400).json({ success: false, message: 'Payment is not captured' });
     if (error.message === 'ORDER_CANCELLED') return res.status(400).json({ success: false, message: 'Order is cancelled' });
-    if (error.message === 'ORDER_NOT_DELIVERED') return res.status(400).json({ success: false, message: 'Order must be in DELIVERED status to release funds' });
+    if (error.message === 'ORDER_NOT_DELIVERED') return res.status(400).json({ success: false, message: 'Order must be in DELIVERED or PICKED_UP status to release funds' });
     if (error.message === 'IDEMPOTENCY_MISMATCH') return res.status(409).json({ success: false, message: 'Idempotency key mismatch with different payload' });
     if (error.code === 'P2002') return res.status(409).json({ success: false, message: 'Duplicate idempotency key' });
 

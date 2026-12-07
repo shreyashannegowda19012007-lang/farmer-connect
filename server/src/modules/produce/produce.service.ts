@@ -10,6 +10,7 @@ import {
 import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
+import { slotsService } from '../bookings/slots.service';
 import { geoService } from '../geo/geo.service';
 import { applyProduceFilters, ProduceFilters } from './produce.validators';
 import {
@@ -93,6 +94,7 @@ export class ProduceService {
       pickupLat?: number;
       pickupLng?: number;
       status?: ProduceStatus;
+      autoCreateSlots?: boolean;
     },
     req?: Request
   ) {
@@ -171,6 +173,9 @@ export class ProduceService {
     }
     if (input.pickupLat !== undefined && input.pickupLng !== undefined) {
       await geoService.syncProducePickupGeo(produce.id, input.pickupLat, input.pickupLng);
+    }
+    if (input.autoCreateSlots) {
+      await slotsService.createDefaultSlotsIfEligible(produce);
     }
 
     await auditService.record({

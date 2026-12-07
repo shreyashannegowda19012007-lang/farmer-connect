@@ -21,8 +21,8 @@ class EarningsRepository {
 
   Future<SimulatedEarningsSummary> computeSimulatedSummary() async {
     final orders = await _ordersRepo.fetchMyOrders();
-    final active = orders.where((o) => o.status != 'CANCELLED').toList();
-    final delivered = active.where((o) => o.status == 'DELIVERED').toList();
+    final active = orders.where((o) => o.status != 'CANCELLED' && o.status != 'NO_SHOW').toList();
+    final delivered = active.where((o) => o.status == 'DELIVERED' || o.status == 'PICKED_UP').toList();
 
     return SimulatedEarningsSummary(
       totalOrders: active.length,

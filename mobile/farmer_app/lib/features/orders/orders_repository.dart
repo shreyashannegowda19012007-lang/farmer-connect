@@ -16,4 +16,23 @@ class OrdersRepository {
   Future<void> advanceStatus(String orderId, String nextStatus) async {
     await _api.patchJson('/orders/$orderId/status', {'status': nextStatus});
   }
+
+  Future<void> confirmHandover(
+    String orderId, {
+    String? otp,
+    String? qrToken,
+    String? notes,
+  }) async {
+    await _api.postJson('/orders/$orderId/handover/confirm', {
+      if (otp != null && otp.trim().isNotEmpty) 'otp': otp.trim(),
+      if (qrToken != null && qrToken.trim().isNotEmpty) 'qrToken': qrToken.trim(),
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+    });
+  }
+
+  Future<void> markNoShow(String orderId, {String? reason}) async {
+    await _api.postJson('/orders/$orderId/no-show', {
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
+  }
 }

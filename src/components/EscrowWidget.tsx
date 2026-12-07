@@ -7,11 +7,13 @@ export function EscrowWidget({
   payment,
   role,
   onReleased,
+  onLocked,
 }: {
   order: Order;
   payment: Payment;
   role: Role;
   onReleased?: () => void;
+  onLocked?: () => void;
 }) {
   const [escrow, setEscrow] = useState<EscrowEntry | null>(null);
   const [escLoading, setEscLoading] = useState(false);
@@ -49,6 +51,7 @@ export function EscrowWidget({
       });
       setEscrow(res.data.escrowEntry);
       setSuccessNote('Simulated funds locked safely in escrow ledger!');
+      onLocked?.();
     } catch (e: any) {
       setEscError(e.message);
     } finally {
@@ -78,7 +81,8 @@ export function EscrowWidget({
   // Show when payment is captured OR when an escrow ledger entry (such as ESCROW_CANCELLED) already exists
   if (!payment || (payment.status !== 'CAPTURED' && !escrow)) return null;
 
-  const isDelivered = order.status === 'DELIVERED';
+  const isDelivered = order.status === 'DELIVERED' || order.status === 'PICKED_UP';
+  const isPayer = role === 'BUYER' || role === 'TRAVELLER';
   const isLocked = escrow?.entryType === 'ESCROW_LOCKED';
   const isReleased = escrow?.entryType === 'ESCROW_RELEASED';
   const isCancelled = escrow?.entryType === 'ESCROW_CANCELLED';
@@ -100,9 +104,9 @@ export function EscrowWidget({
       {!escrow ? (
         <div style={{ marginTop: 6 }}>
           <p className="muted" style={{ fontSize: 12, margin: '4px 0 8px' }}>
-            Payment is captured. Buyer can now lock the funds in the escrow ledger.
+            Payment is captured. {role === 'TRAVELLER' ? 'Traveller' : 'Buyer'} can now lock the funds in the escrow ledger.
           </p>
-          {role === 'BUYER' && order.status !== 'CANCELLED' && (
+          {isPayer && order.status !== 'CANCELLED' && order.status !== 'NO_SHOW' && (
             <button
               type="button"
               className="btn"

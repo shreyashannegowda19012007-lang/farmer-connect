@@ -1,9 +1,19 @@
 import { Request } from 'express';
-import { AuditAction, OrderStatus, ProduceStatus, RequirementStatus, Role } from '@prisma/client';
+import {
+  AuditAction,
+  FulfillmentMode,
+  OrderStatus,
+  ProduceStatus,
+  RequirementStatus,
+  ReservationStatus,
+  Role,
+} from '@prisma/client';
 import { prisma } from '../../infra/prisma';
+import { acquireLockWithWait, releaseLock } from '../../infra/redis';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
 import { EscrowService } from '../escrow/escrow.service';
+import { handoverService } from '../handover/handover.service';
 import { normalizeCrop, normalizeGrade, roundQuantity } from '../../utils/validation';
 import { validateOrderTransition } from './orders.stateMachine';
 
@@ -24,7 +34,10 @@ export class OrdersService {
       include: {
         buyer: { select: { name: true, location: true } },
         supplier: { select: { name: true, location: true } },
-        produce: { select: { crop: true, unit: true, managedByFpoId: true } },
+        produce: { select: { crop: true, unit: true, managedByFpoId: true, pickupPointName: true } },
+        pickupSlot: true,
+        trip: { select: { id: true, originName: true, destinationName: true, departureTime: true } },
+        handoverRecord: { select: { verifiedAt: true, verificationMethod: true, otpExpiresAt: true } },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -39,7 +52,10 @@ export class OrdersService {
       include: {
         buyer: { select: { name: true, location: true } },
         supplier: { select: { name: true, location: true } },
-        produce: { select: { crop: true, unit: true, managedByFpoId: true } },
+        produce: { select: { crop: true, unit: true, managedByFpoId: true, pickupPointName: true } },
+        pickupSlot: true,
+        trip: { select: { id: true, originName: true, destinationName: true, departureTime: true } },
+        handoverRecord: { select: { verifiedAt: true, verificationMethod: true, otpExpiresAt: true } },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -52,12 +68,16 @@ export class OrdersService {
         buyer: { select: { id: true, name: true, email: true, location: true } },
         supplier: { select: { id: true, name: true, email: true, location: true } },
         produce: true,
+        pickupSlot: true,
+        trip: true,
+        handoverRecord: { select: { verifiedAt: true, verificationMethod: true, otpExpiresAt: true } },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
 
     if (!order) throw new Error('ORDER_NOT_FOUND');
-    if (order.buyerId !== userId && order.supplierId !== userId && role !== Role.ADMIN) {
+    const isDelegatedFpo = role === Role.FPO && order.produce?.managedByFpoId === userId;
+    if (order.buyerId !== userId && order.supplierId !== userId && !isDelegatedFpo && role !== Role.ADMIN) {
       throw new Error('FORBIDDEN');
     }
     return order;
@@ -70,102 +90,121 @@ export class OrdersService {
     orderQty: number,
     req?: Request
   ) {
-    const order = await prisma.$transaction(async tx => {
-      const produce = await tx.produce.findUnique({ where: { id: produceId } });
-      if (!produce) throw new Error('PRODUCE_NOT_FOUND');
-      if (produce.status !== ProduceStatus.AVAILABLE) throw new Error('PRODUCE_UNAVAILABLE');
-      if (produce.quantity < orderQty) throw new Error('INSUFFICIENT_INVENTORY');
-      const effectiveMin = Math.min(produce.minOrderQty, produce.quantity);
-      if (orderQty < effectiveMin) throw new Error('ORDER_BELOW_MIN_QTY');
-      if (produce.maxOrderQty !== null && orderQty > produce.maxOrderQty) {
-        throw new Error('ORDER_ABOVE_MAX_QTY');
-      }
+    const lockToken = await acquireLockWithWait(`produce-stock:${produceId}`, 8000, 2000);
+    try {
+      const order = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "id" FROM "Produce" WHERE "id" = ${produceId} FOR UPDATE`;
+        const produce = await tx.produce.findUnique({ where: { id: produceId } });
+        if (!produce) throw new Error('PRODUCE_NOT_FOUND');
+        if (produce.status !== ProduceStatus.AVAILABLE) throw new Error('PRODUCE_UNAVAILABLE');
 
-      if (requirementId) {
-        const reqCheck = await tx.requirement.findUnique({ where: { id: requirementId } });
-        if (!reqCheck || reqCheck.buyerId !== buyerId || reqCheck.status !== RequirementStatus.OPEN) {
-          throw new Error('INVALID_REQUIREMENT');
-        }
-        if (
-          normalizeCrop(reqCheck.crop) !== normalizeCrop(produce.crop) ||
-          normalizeGrade(reqCheck.qualityGrade) !== normalizeGrade(produce.qualityGrade)
-        ) {
-          throw new Error('REQUIREMENT_MISMATCH');
-        }
-        if (orderQty > reqCheck.quantity) {
-          throw new Error('REQUIREMENT_QUANTITY_EXCEEDED');
+        const activeReservedAgg = await tx.stockReservation.aggregate({
+          where: {
+            produceId,
+            status: ReservationStatus.ACTIVE,
+            expiresAt: { gt: new Date() },
+          },
+          _sum: { quantity: true },
+        });
+        const bookableQty = roundQuantity(produce.quantity - (activeReservedAgg._sum.quantity ?? 0));
+        if (bookableQty < orderQty) throw new Error('INSUFFICIENT_INVENTORY');
+        const effectiveMin = Math.min(produce.minOrderQty, produce.quantity);
+        if (orderQty < effectiveMin) throw new Error('ORDER_BELOW_MIN_QTY');
+        if (produce.maxOrderQty !== null && orderQty > produce.maxOrderQty) {
+          throw new Error('ORDER_ABOVE_MAX_QTY');
         }
 
-        const remainingReqQty = roundQuantity(reqCheck.quantity - orderQty);
-        await tx.requirement.update({
-          where: { id: requirementId },
+        if (requirementId) {
+          const reqCheck = await tx.requirement.findUnique({ where: { id: requirementId } });
+          if (!reqCheck || reqCheck.buyerId !== buyerId || reqCheck.status !== RequirementStatus.OPEN) {
+            throw new Error('INVALID_REQUIREMENT');
+          }
+          if (
+            normalizeCrop(reqCheck.crop) !== normalizeCrop(produce.crop) ||
+            normalizeGrade(reqCheck.qualityGrade) !== normalizeGrade(produce.qualityGrade)
+          ) {
+            throw new Error('REQUIREMENT_MISMATCH');
+          }
+          if (orderQty > reqCheck.quantity) {
+            throw new Error('REQUIREMENT_QUANTITY_EXCEEDED');
+          }
+
+          const remainingReqQty = roundQuantity(reqCheck.quantity - orderQty);
+          await tx.requirement.update({
+            where: { id: requirementId },
+            data: {
+              quantity: remainingReqQty,
+              status: remainingReqQty === 0 ? RequirementStatus.FULFILLED : RequirementStatus.OPEN,
+            },
+          });
+        }
+
+        const newQuantity = roundQuantity(produce.quantity - orderQty);
+        const newProduceStatus = newQuantity === 0 ? ProduceStatus.SOLD : ProduceStatus.AVAILABLE;
+
+        await tx.produce.update({
+          where: { id: produceId },
           data: {
-            quantity: remainingReqQty,
-            status: remainingReqQty === 0 ? RequirementStatus.FULFILLED : RequirementStatus.OPEN,
+            quantity: newQuantity,
+            status: newProduceStatus,
           },
         });
-      }
 
-      const newQuantity = roundQuantity(produce.quantity - orderQty);
-      const newProduceStatus = newQuantity === 0 ? ProduceStatus.SOLD : ProduceStatus.AVAILABLE;
-
-      await tx.produce.update({
-        where: { id: produceId },
-        data: {
-          quantity: newQuantity,
-          status: newProduceStatus,
-        },
+        return await tx.order.create({
+          data: {
+            produceId,
+            requirementId: requirementId || null,
+            fulfillmentMode: FulfillmentMode.B2B_DELIVERY,
+            buyerId,
+            supplierId: produce.supplierId,
+            agreedQuantity: orderQty,
+            agreedPrice: produce.expectedPrice,
+            status: OrderStatus.PENDING,
+            events: {
+              create: [
+                {
+                  status: OrderStatus.PENDING,
+                  description: 'Order placed by buyer',
+                  location: 'System',
+                },
+              ],
+            },
+          },
+          include: {
+            produce: true,
+            events: true,
+          },
+        });
       });
 
-      return await tx.order.create({
-        data: {
+      await auditService.record({
+        actorId: buyerId,
+        actorRole: Role.BUYER,
+        action: AuditAction.ORDER_CREATED,
+        entityType: 'Order',
+        entityId: order.id,
+        metadata: {
           produceId,
           requirementId: requirementId || null,
-          buyerId,
-          supplierId: produce.supplierId,
-          agreedQuantity: orderQty,
-          agreedPrice: produce.expectedPrice,
-          status: OrderStatus.PENDING,
-          events: {
-            create: [
-              {
-                status: OrderStatus.PENDING,
-                description: 'Order placed by buyer',
-                location: 'System',
-              },
-            ],
-          },
+          agreedQuantity: order.agreedQuantity,
+          agreedPrice: order.agreedPrice,
         },
-        include: {
-          produce: true,
-          events: true,
-        },
+        req,
       });
-    });
 
-    await auditService.record({
-      actorId: buyerId,
-      actorRole: Role.BUYER,
-      action: AuditAction.ORDER_CREATED,
-      entityType: 'Order',
-      entityId: order.id,
-      metadata: {
-        produceId,
-        requirementId: requirementId || null,
-        agreedQuantity: order.agreedQuantity,
-        agreedPrice: order.agreedPrice,
-      },
-      req,
-    });
+      await enqueueNotification({
+        type: 'ORDER_CREATED',
+        orderId: order.id,
+        recipientId: order.supplierId,
+        message: `New order placed for ${order.agreedQuantity} kg of ${order.produce.crop}`,
+      });
 
-    await enqueueNotification({
-      type: 'ORDER_CREATED',
-      orderId: order.id,
-      recipientId: order.supplierId,
-      message: `New order placed for ${order.agreedQuantity} kg of ${order.produce.crop}`,
-    });
-
-    return order;
+      return order;
+    } finally {
+      if (lockToken) {
+        await releaseLock(`produce-stock:${produceId}`, lockToken);
+      }
+    }
   }
 
   async updateStatus(
@@ -179,6 +218,7 @@ export class OrdersService {
   ) {
     let previousStatus: OrderStatus | undefined;
     let cancelledEscrowCount = 0;
+    let generatedHandoverId: string | null = null;
 
     const updatedOrder = await prisma.$transaction(async tx => {
       const currentOrder = await tx.order.findUnique({
@@ -193,6 +233,7 @@ export class OrdersService {
         actorRole === Role.FPO && currentOrder.produce?.managedByFpoId === actorId;
 
       validateOrderTransition({
+        fulfillmentMode: currentOrder.fulfillmentMode,
         currentStatus: currentOrder.status,
         nextStatus,
         actorId: isDelegatedFpo ? currentOrder.supplierId : actorId,
@@ -201,10 +242,35 @@ export class OrdersService {
         supplierId: currentOrder.supplierId,
       });
 
+      let cancellationFeePaise = currentOrder.cancellationFeePaise;
+      if (
+        nextStatus === OrderStatus.CANCELLED &&
+        currentOrder.fulfillmentMode === FulfillmentMode.ROUTE_PICKUP &&
+        currentOrder.buyerId === actorId &&
+        currentOrder.pickupWindowStart
+      ) {
+        const msUntilPickup = currentOrder.pickupWindowStart.getTime() - Date.now();
+        if (msUntilPickup < 2 * 3600_000) {
+          cancellationFeePaise = Math.round(currentOrder.agreedPrice * currentOrder.agreedQuantity * 100 * 0.1);
+        } else {
+          cancellationFeePaise = 0;
+        }
+      }
+
       const updated = await tx.order.update({
         where: { id: orderId },
-        data: { status: nextStatus },
+        data: { status: nextStatus, cancellationFeePaise },
       });
+
+      if (
+        currentOrder.fulfillmentMode === FulfillmentMode.ROUTE_PICKUP &&
+        (nextStatus === OrderStatus.READY_FOR_PICKUP || nextStatus === OrderStatus.CONFIRMED)
+      ) {
+        const handoverRes = await handoverService.ensureHandoverRecordInTx(tx, orderId);
+        if (handoverRes.created) {
+          generatedHandoverId = handoverRes.record.id;
+        }
+      }
 
       await tx.orderEvent.create({
         data: {
@@ -224,6 +290,13 @@ export class OrdersService {
               quantity: roundQuantity(produce.quantity + currentOrder.agreedQuantity),
               status: ProduceStatus.AVAILABLE,
             },
+          });
+        }
+
+        if (currentOrder.pickupSlotId) {
+          await tx.pickupSlot.updateMany({
+            where: { id: currentOrder.pickupSlotId, bookedCount: { gt: 0 } },
+            data: { bookedCount: { decrement: 1 } },
           });
         }
 
@@ -255,6 +328,18 @@ export class OrdersService {
       metadata: { from: previousStatus, to: nextStatus },
       req,
     });
+
+    if (generatedHandoverId) {
+      await auditService.record({
+        actorId,
+        actorRole,
+        action: AuditAction.HANDOVER_OTP_GENERATED,
+        entityType: 'HandoverRecord',
+        entityId: generatedHandoverId,
+        metadata: { orderId },
+        req,
+      });
+    }
 
     if (cancelledEscrowCount > 0) {
       await auditService.record({
