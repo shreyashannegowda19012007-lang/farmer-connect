@@ -1080,17 +1080,81 @@ async function main() {
   // Phase 6: Seed Bengaluru-Mysuru NH275 Pilot Corridor, Feature Flags, Beta Invites & 7-Day Snapshots
   const nh275Corridor = await prisma.pilotCorridor.upsert({
     where: { code: 'BLR_MYS_NH275' },
-    update: {},
+    update: {
+      cityOrigin: 'Bengaluru',
+      cityDestination: 'Mysuru',
+      state: 'Karnataka',
+      highwayCode: 'NH275',
+    },
     create: {
       code: 'BLR_MYS_NH275',
       name: 'Bengaluru–Mysuru NH275 Pilot Corridor',
+      cityOrigin: 'Bengaluru',
+      cityDestination: 'Mysuru',
+      state: 'Karnataka',
+      highwayCode: 'NH275',
       stage: 'OPEN_CORRIDOR',
+      defaultMapsProvider: 'MOCK',
       centerLat: 12.6518,
       centerLng: 77.2066,
       corridorRadiusKm: 15,
       payoutSlaHours: 24,
       targetVerifiedFarmers: 50,
       targetMonthlyBookings: 1000,
+      targetPickupCompletionBps: 8500,
+      targetPaymentSuccessBps: 9500,
+      targetPayoutSlaBps: 9800,
+      targetAppRating: 4.0,
+      isActive: true,
+      launchedAt: new Date(Date.now() - 30 * 86400_000),
+    },
+  });
+
+  await prisma.pilotCorridor.upsert({
+    where: { code: 'BLR_TMK_NH48' },
+    update: {},
+    create: {
+      code: 'BLR_TMK_NH48',
+      name: 'Bengaluru–Tumakuru NH48 Growth Corridor',
+      cityOrigin: 'Bengaluru',
+      cityDestination: 'Tumakuru',
+      state: 'Karnataka',
+      highwayCode: 'NH48',
+      stage: 'OPEN_CORRIDOR',
+      defaultMapsProvider: 'MOCK',
+      centerLat: 13.1547,
+      centerLng: 77.356,
+      corridorRadiusKm: 45,
+      payoutSlaHours: 24,
+      targetVerifiedFarmers: 75,
+      targetMonthlyBookings: 1500,
+      targetPickupCompletionBps: 8500,
+      targetPaymentSuccessBps: 9500,
+      targetPayoutSlaBps: 9800,
+      targetAppRating: 4.0,
+      isActive: true,
+      launchedAt: new Date(Date.now() - 10 * 86400_000),
+    },
+  });
+
+  await prisma.pilotCorridor.upsert({
+    where: { code: 'PUN_MUM_EXP' },
+    update: {},
+    create: {
+      code: 'PUN_MUM_EXP',
+      name: 'Pune–Mumbai Expressway Corridor',
+      cityOrigin: 'Pune',
+      cityDestination: 'Mumbai',
+      state: 'Maharashtra',
+      highwayCode: 'NH48-EXP',
+      stage: 'CLOSED_BETA',
+      defaultMapsProvider: 'MOCK',
+      centerLat: 18.7557,
+      centerLng: 73.4091,
+      corridorRadiusKm: 40,
+      payoutSlaHours: 24,
+      targetVerifiedFarmers: 100,
+      targetMonthlyBookings: 2000,
       targetPickupCompletionBps: 8500,
       targetPaymentSuccessBps: 9500,
       targetPayoutSlaBps: 9800,
@@ -1138,6 +1202,11 @@ async function main() {
       enabled: true,
       description: 'Automatically schedule and transfer farmer payouts after handover confirmation',
     },
+    {
+      key: 'active_maps_provider',
+      enabled: true,
+      description: 'Runtime pluggable directions provider selection (MOCK | GOOGLE | MAPBOX | OLA_MAPS | OSRM)',
+    },
   ]) {
     await prisma.featureFlag.upsert({
       where: { key: flag.key },
@@ -1147,6 +1216,7 @@ async function main() {
         enabled: flag.enabled,
         description: flag.description,
         rolloutPercent: 100,
+        metadata: flag.key === 'active_maps_provider' ? { provider: 'MOCK' } : undefined,
         updatedById: admin.id,
       },
     });
@@ -1274,6 +1344,115 @@ async function main() {
       { eventName: 'handover_completed', role: 'TRAVELLER' as const, userId: traveller.id, corridorCode: 'BLR_MYS_NH275' },
     ];
     await prisma.analyticsEvent.createMany({ data: baselineEvents });
+  }
+
+  // Phase 8: Expansion corridor produce (BLR_TMK_NH48), volume tiers, B2B Standing Order & Logistics Shipment
+  let tumakuruOnion = await prisma.produce.findFirst({
+    where: { supplierId: corridorFarmer.id, crop: 'Onion', location: 'Tumakuru NH48 Hub' },
+  });
+  if (!tumakuruOnion) {
+    tumakuruOnion = await prisma.produce.create({
+      data: {
+        supplierId: corridorFarmer.id,
+        farmId: corridorFarm.id,
+        crop: 'Onion',
+        quantity: 2500,
+        unit: 'KG',
+        listingTier: 'BOTH',
+        minOrderQty: 5,
+        maxOrderQty: 1500,
+        harvestDate: new Date(Date.now() + 86400_000),
+        availableFrom: new Date(Date.now() - 3600_000),
+        availableUntil: new Date(Date.now() + 14 * 86400_000),
+        location: 'Tumakuru NH48 Hub',
+        latitude: 13.3379,
+        longitude: 77.1173,
+        pickupPointName: 'Tumakuru NH48 Agro Point',
+        pickupInstructions: 'Toll plaza exit bay 2 · early morning dispatch.',
+        pickupLat: 13.3379,
+        pickupLng: 77.1173,
+        qualityGrade: 'Grade A',
+        expectedPrice: 28,
+        bulkDiscountTiers: [
+          { minQty: 100, discountBps: 500 },
+          { minQty: 500, discountBps: 1000 },
+        ],
+        status: 'AVAILABLE',
+      },
+    });
+    await syncProduceGeo(tumakuruOnion.id, 13.3379, 77.1173, 13.3379, 77.1173);
+  }
+
+  const existingStandingOrder = await prisma.b2bStandingOrder.findFirst({
+    where: { buyerId: buyer.id, supplierId: corridorFarmer.id, crop: 'Onion' },
+  });
+  if (!existingStandingOrder) {
+    await prisma.b2bStandingOrder.create({
+      data: {
+        buyerId: buyer.id,
+        supplierId: corridorFarmer.id,
+        produceId: tumakuruOnion.id,
+        crop: 'Onion',
+        qualityGrade: 'Grade A',
+        quantityPerCycle: 120,
+        maxPricePaisePerKg: 3500,
+        cadence: 'WEEKLY',
+        deliveryLocation: 'Bengaluru Yeshwantpur APMC',
+        corridorCode: 'BLR_TMK_NH48',
+        status: 'ACTIVE',
+        nextRunAt: new Date(Date.now() + 3 * 86400_000),
+        totalCyclesExecuted: 1,
+        lastRunAt: new Date(Date.now() - 4 * 86400_000),
+      },
+    });
+  }
+
+  const existingPapayaShipment = await prisma.logisticsShipment.findUnique({
+    where: { orderId: papayaOrder.id },
+  });
+  if (!existingPapayaShipment) {
+    const shipment = await prisma.logisticsShipment.create({
+      data: {
+        orderId: papayaOrder.id,
+        provider: 'MOCK',
+        externalTrackingId: 'MOCK-TRK-PAPAYA-NH275',
+        awbNumber: 'FC-NH275-8801',
+        driverName: 'Ravi Kumar (Partner)',
+        vehicleNumber: 'KA-01-HG-4421',
+        maskedDriverPhone: '+91-XXXX-9921',
+        status: 'DELIVERED',
+        currentLat: 12.9716,
+        currentLng: 77.5946,
+        etaMinutes: 0,
+        lastPingAt: new Date(Date.now() - 7 * 86400_000),
+        deliveredAt: new Date(Date.now() - 7 * 86400_000),
+        pings: {
+          create: [
+            {
+              latitude: 12.6518,
+              longitude: 77.2066,
+              speedKmh: 48,
+              headingDeg: 62,
+              status: 'PICKED_UP',
+              recordedAt: new Date(Date.now() - 7 * 86400_000 - 3600_000),
+            },
+            {
+              latitude: 12.9716,
+              longitude: 77.5946,
+              speedKmh: 0,
+              headingDeg: 0,
+              status: 'DELIVERED',
+              recordedAt: new Date(Date.now() - 7 * 86400_000),
+            },
+          ],
+        },
+      },
+    });
+    await prisma.$executeRaw`
+      UPDATE "LogisticsShipment"
+      SET "currentGeo" = ST_SetSRID(ST_MakePoint(77.5946, 12.9716), 4326)::geography
+      WHERE "id" = ${shipment.id}
+    `;
   }
 
   console.log('Seed completed successfully!');

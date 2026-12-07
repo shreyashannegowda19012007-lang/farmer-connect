@@ -1,8 +1,9 @@
 import { Request } from 'express';
 import { AuditAction, Prisma, Role, TripStatus, VehicleType } from '@prisma/client';
-import { prisma } from '../../infra/prisma';
+import { prisma, prismaRead } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
 import { analyticsService } from '../pilot/analytics.service';
+import { pilotConfigService } from '../pilot/pilotConfig.service';
 import { geoService } from '../geo/geo.service';
 import { getCachedCorridorRoute } from './providers/directionsFactory';
 import { isNonEmptyString, isValidCoordinates } from '../../utils/validation';
@@ -183,10 +184,39 @@ export class TripsService {
     `);
   }
 
-  async listMyTrips(travellerId: string) {
-    return await prisma.trip.findMany({
+  async listMyTrips(travellerId: string, corridorCode?: string) {
+    const trips = await prismaRead.trip.findMany({
       where: { travellerId },
       orderBy: [{ departureTime: 'desc' }, { createdAt: 'desc' }],
+    });
+    if (!corridorCode || corridorCode.trim().toUpperCase() === 'ALL') {
+      return trips;
+    }
+    const corridor = await pilotConfigService.getCorridorByCode(corridorCode);
+    if (!corridor) return trips;
+
+    const originNeedle = String(corridor.cityOrigin || '').toLowerCase();
+    const destNeedle = String(corridor.cityDestination || '').toLowerCase();
+    const toRad = (d: number) => (d * Math.PI) / 180;
+    const haversineKm = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
+    return trips.filter(t => {
+      const textMatch =
+        (originNeedle &&
+          (t.originName.toLowerCase().includes(originNeedle) || t.destinationName.toLowerCase().includes(originNeedle))) &&
+        (destNeedle &&
+          (t.originName.toLowerCase().includes(destNeedle) || t.destinationName.toLowerCase().includes(destNeedle)));
+      if (textMatch) return true;
+      const midLat = (t.originLat + t.destinationLat) / 2;
+      const midLng = (t.originLng + t.destinationLng) / 2;
+      return haversineKm(midLat, midLng, corridor.centerLat, corridor.centerLng) <= Math.max(corridor.corridorRadiusKm * 2, 55);
     });
   }
 

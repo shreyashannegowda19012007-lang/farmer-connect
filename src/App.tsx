@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
-  BarChart3, Box, Check, ClipboardList, FileText, Landmark, Leaf, LifeBuoy,
-  LineChart, Lock, LogOut, Menu, Navigation, Rocket, ScanLine, ShieldAlert, ShoppingCart,
+  BarChart3, Box, Check, ClipboardList, Cpu, FileText, Landmark, Leaf, LifeBuoy,
+  LineChart, Lock, LogOut, Menu, Navigation, Repeat, Rocket, ScanLine, ShieldAlert, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck, UserCheck
 } from 'lucide-react';
 import { apiFetch, apiUpload, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
@@ -37,6 +37,8 @@ import { SupportView } from './components/views/SupportView';
 import { AdminOpsConsoleView } from './components/views/AdminOpsConsoleView';
 import { AdminPilotView } from './components/views/AdminPilotView';
 import { AdminAnalyticsView } from './components/views/AdminAnalyticsView';
+import { AdminScaleView } from './components/views/AdminScaleView';
+import { B2bContractsView } from './components/views/B2bContractsView';
 import { PrivacyAccountView } from './components/views/PrivacyAccountView';
 import { NotificationBell } from './components/NotificationBell';
 
@@ -52,6 +54,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.onboarding', label: 'Verification & KYC', path: '/onboarding' },
     { key: 'nav.myProduce', label: 'My Produce', path: '/produce' },
     { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
+    { key: 'nav.b2bContracts', label: 'B2B Standing Orders', path: '/b2b/contracts' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
@@ -66,6 +69,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.fpoMembers', label: 'FPO Members & Payouts', path: '/fpo/members' },
     { key: 'nav.myProduce', label: 'My Produce', path: '/produce' },
     { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
+    { key: 'nav.b2bContracts', label: 'B2B Standing Orders', path: '/b2b/contracts' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
@@ -78,6 +82,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
     { key: 'nav.findProduce', label: 'Find Produce', path: '/find-produce' },
     { key: 'nav.reqMatches', label: 'Requirements & Matches', path: '/matches' },
+    { key: 'nav.b2bContracts', label: 'B2B Standing Orders', path: '/b2b/contracts' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
@@ -95,6 +100,8 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.adminOps', label: 'Operations Console', path: '/admin/ops' },
     { key: 'nav.adminPilot', label: 'Pilot Launch Command', path: '/admin/pilot' },
     { key: 'nav.adminAnalytics', label: 'AI & Data Analytics', path: '/admin/analytics' },
+    { key: 'nav.adminScale', label: 'Scale & FinOps', path: '/admin/scale' },
+    { key: 'nav.b2bContracts', label: 'B2B Standing Orders', path: '/b2b/contracts' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.adminForecast', label: 'Demand & Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
@@ -126,6 +133,8 @@ const icons: Record<string, typeof Box> = {
   '/admin/ops': ShieldAlert,
   '/admin/pilot': Rocket,
   '/admin/analytics': BarChart3,
+  '/admin/scale': Cpu,
+  '/b2b/contracts': Repeat,
   '/account/privacy': Lock,
   '/support': LifeBuoy,
   '/invoices': FileText,
@@ -812,6 +821,28 @@ function DashboardShell({
             element={
               <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
                 <AdminAnalyticsView />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/admin/scale"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <AdminScaleView />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/b2b/contracts"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'ADMIN']}>
+                <B2bContractsView
+                  role={role}
+                  availableProduce={allProduce}
+                  onOrderExecuted={async () => {
+                    await Promise.all([fetchOrders(), fetchProduceAll()]);
+                  }}
+                />
               </RoleRoute>
             }
           />

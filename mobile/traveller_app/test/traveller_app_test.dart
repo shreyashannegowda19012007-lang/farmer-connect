@@ -15,6 +15,8 @@ import 'package:traveller_app/features/cart_booking/cart_repository.dart';
 import 'package:traveller_app/features/corridor_search/corridor_repository.dart';
 import 'package:traveller_app/features/corridor_search/corridor_search_screen.dart';
 import 'package:traveller_app/features/trust_ops/assistant_screen.dart';
+import 'package:traveller_app/features/trips/trips_repository.dart';
+import 'package:traveller_app/features/trips/trips_screen.dart';
 import 'package:traveller_app/features/trust_ops/notifications_screen.dart';
 import 'package:traveller_app/features/trust_ops/order_chat_screen.dart';
 import 'package:traveller_app/features/trust_ops/support_screen.dart';
@@ -769,6 +771,100 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('#11223344'), findsOneWidget);
       expect(find.text('GROUNDED DB FALLBACK'), findsOneWidget);
+    });
+  });
+
+  group('Phase 8: Multi-Corridor Picker on TripsScreen', () {
+    testWidgets('TripsScreen loads /corridors dropdown and updates origin/destination on selection', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt'));
+      String? postedDest;
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/trips/mine') {
+          return jsonResponse({'success': true, 'data': {'trips': []}});
+        }
+        if (opts.path == '/corridors') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'corridors': [
+                {
+                  'code': 'BLR_MYS_NH275',
+                  'name': 'Bengaluru-Mysuru NH275',
+                  'cityOrigin': 'Bengaluru',
+                  'cityDestination': 'Mysuru',
+                  'centerLat': 12.6518,
+                  'centerLng': 77.2066,
+                  'corridorRadiusKm': 15,
+                  'activeProduceCount': 4,
+                },
+                {
+                  'code': 'BLR_TMK_NH48',
+                  'name': 'Bengaluru-Tumakuru NH48',
+                  'cityOrigin': 'Bengaluru',
+                  'cityDestination': 'Tumakuru',
+                  'centerLat': 13.1547,
+                  'centerLng': 77.356,
+                  'corridorRadiusKm': 45,
+                  'activeProduceCount': 2,
+                },
+              ],
+            },
+          });
+        }
+        if (opts.path == '/trips' && opts.method == 'POST') {
+          final body = opts.data as Map<String, dynamic>;
+          postedDest = body['destinationName']?.toString();
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'trip': {
+                'id': 'tr-nh48',
+                'originName': body['originName'],
+                'destinationName': body['destinationName'],
+                'originLat': body['originLat'],
+                'originLng': body['originLng'],
+                'destinationLat': body['destinationLat'],
+                'destinationLng': body['destinationLng'],
+                'vehicleType': body['vehicleType'],
+                'corridorRadiusKm': body['corridorRadiusKm'],
+                'status': 'PLANNED',
+              },
+            },
+          }, 201);
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TripsScreen(
+              repository: TripsRepository(apiClient: api),
+              localeController: AppLocaleController(),
+              onExploreTripCorridor: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('corridor_picker_dropdown')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('corridor_picker_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('BLR_TMK_NH48: Bengaluru → Tumakuru').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('create_trip_btn')));
+      await tester.pumpAndSettle();
+      expect(postedDest, 'Tumakuru');
     });
   });
 }

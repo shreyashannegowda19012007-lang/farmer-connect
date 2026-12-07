@@ -114,7 +114,8 @@ export class TripsController {
 
   async listMine(req: Request, res: Response) {
     try {
-      const trips = await tripsService.listMyTrips(req.user!.id);
+      const corridorCode = typeof req.query.corridorCode === 'string' ? req.query.corridorCode : undefined;
+      const trips = await tripsService.listMyTrips(req.user!.id, corridorCode);
       return res.json({ success: true, data: { trips } });
     } catch (error) {
       req.log?.error({ err: error }, 'List my trips error');

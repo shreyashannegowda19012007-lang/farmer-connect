@@ -68,6 +68,7 @@ let reconciliationQueue: Queue<Record<string, unknown>, ReconciliationReport> | 
 let aiJobsQueue: Queue<Record<string, unknown>> | null = null;
 let reservationsQueue: Queue<ReservationSweepJobData> | null = null;
 let pilotMetricsQueue: Queue<Record<string, unknown>> | null = null;
+let standingOrdersQueue: Queue<Record<string, unknown>> | null = null;
 let reconciliationEvents: QueueEvents | null = null;
 
 export type ReservationSweeperHandler = () => Promise<{ expiredReservations: number; expiredOrders: number }>;
@@ -133,6 +134,9 @@ function getOrCreateQueues() {
   if (!pilotMetricsQueue) {
     pilotMetricsQueue = new Queue<Record<string, unknown>>('pilot-metrics', { connection: queueConnection });
   }
+  if (!standingOrdersQueue) {
+    standingOrdersQueue = new Queue<Record<string, unknown>>('standing-orders', { connection: queueConnection });
+  }
   return {
     notificationsQueue,
     payoutsQueue,
@@ -140,6 +144,7 @@ function getOrCreateQueues() {
     aiJobsQueue,
     reservationsQueue,
     pilotMetricsQueue,
+    standingOrdersQueue,
   };
 }
 
@@ -262,6 +267,25 @@ export function startWorkers(): void {
       logger.warn({ err: err?.message }, 'Failed to register repeatable pilot metrics cron');
     });
 
+  const standingOrdersWorker = new Worker(
+    'standing-orders',
+    async () => {
+      const { standingOrdersService } = await import('../../modules/b2b/standingOrders.service');
+      return await standingOrdersService.runDueStandingOrders();
+    },
+    { connection: queueConnection }
+  );
+
+  getOrCreateQueues()
+    .standingOrdersQueue.upsertJobScheduler(
+      'hourly-b2b-standing-orders',
+      { pattern: '0 * * * *', tz: 'Asia/Kolkata' },
+      { name: 'hourly-b2b-standing-orders', data: { triggeredBy: 'SCHEDULED_HOURLY' } }
+    )
+    .catch(err => {
+      logger.warn({ err: err?.message }, 'Failed to register repeatable standing-orders cron');
+    });
+
   for (const w of [
     notifWorker,
     payoutWorker,
@@ -269,6 +293,7 @@ export function startWorkers(): void {
     aiWorker,
     reservationWorker,
     pilotMetricsWorker,
+    standingOrdersWorker,
   ]) {
     w.on('error', err => {
       logger.warn({ err: err.message }, 'BullMQ worker error');
@@ -387,6 +412,7 @@ export async function closeQueues(): Promise<void> {
     aiJobsQueue,
     reservationsQueue,
     pilotMetricsQueue,
+    standingOrdersQueue,
   ]) {
     if (q) {
       await q.close().catch(() => {});
@@ -398,4 +424,54 @@ export async function closeQueues(): Promise<void> {
   aiJobsQueue = null;
   reservationsQueue = null;
   pilotMetricsQueue = null;
+  standingOrdersQueue = null;
+}
+
+export async function getQueueDepths(): Promise<
+  Array<{ name: string; waiting: number; active: number; delayed: number; failed: number }>
+> {
+  const queueNames = [
+    'notifications',
+    'payouts',
+    'reconciliation',
+    'reservations',
+    'pilot-metrics',
+    'ai-jobs',
+    'standing-orders',
+  ] as const;
+
+  try {
+    const qs = getOrCreateQueues();
+    const map: Record<string, Queue<any>> = {
+      notifications: qs.notificationsQueue,
+      payouts: qs.payoutsQueue,
+      reconciliation: qs.reconciliationQueue,
+      reservations: qs.reservationsQueue,
+      'pilot-metrics': qs.pilotMetricsQueue,
+      'ai-jobs': qs.aiJobsQueue,
+      'standing-orders': qs.standingOrdersQueue,
+    };
+    const results = await Promise.all(
+      queueNames.map(async name => {
+        try {
+          const counts = await Promise.race([
+            map[name].getJobCounts('wait', 'active', 'delayed', 'failed'),
+            new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+          ]);
+          return {
+            name,
+            waiting: counts.wait ?? 0,
+            active: counts.active ?? 0,
+            delayed: counts.delayed ?? 0,
+            failed: counts.failed ?? 0,
+          };
+        } catch {
+          return { name, waiting: 0, active: 0, delayed: 0, failed: 0 };
+        }
+      })
+    );
+    return results;
+  } catch {
+    return queueNames.map(name => ({ name, waiting: 0, active: 0, delayed: 0, failed: 0 }));
+  }
 }

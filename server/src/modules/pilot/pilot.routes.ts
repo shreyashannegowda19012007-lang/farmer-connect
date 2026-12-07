@@ -1,10 +1,12 @@
 import { Router } from 'express';
-import { PilotStage, Role } from '@prisma/client';
+import { MapsProviderType, PilotStage, Role } from '@prisma/client';
 import { authenticate, authorize } from '../../infra/middleware/auth';
+import { sendCachedJson } from '../../infra/middleware/httpCache';
 import { pilotConfigService } from './pilotConfig.service';
 import { pilotKpiService } from './pilotKpi.service';
 import { analyticsService } from './analytics.service';
 
+export const publicCorridorsRouter = Router();
 export const publicPilotRouter = Router();
 export const analyticsRouter = Router();
 export const adminPilotRouter = Router();
@@ -13,6 +15,9 @@ function mapPilotError(res: any, err: any, fallback: string) {
   const msg = String(err?.message || '');
   if (msg === 'CORRIDOR_NOT_FOUND' || msg === 'FLAG_NOT_FOUND' || msg === 'INVITE_NOT_FOUND') {
     return res.status(404).json({ success: false, message: 'Pilot resource not found' });
+  }
+  if (msg === 'CORRIDOR_ALREADY_EXISTS') {
+    return res.status(409).json({ success: false, message: 'Corridor code already exists' });
   }
   if (err?.code === 'P2002') {
     return res.status(409).json({ success: false, message: 'Invite code already exists' });
@@ -25,6 +30,15 @@ function mapPilotError(res: any, err: any, fallback: string) {
   }
   return res.status(500).json({ success: false, message: fallback });
 }
+
+publicCorridorsRouter.get('/', async (req, res) => {
+  try {
+    const corridors = await pilotConfigService.listPublicCorridors();
+    return sendCachedJson(req, res, { success: true, data: { corridors } }, 0);
+  } catch (err) {
+    return mapPilotError(res, err, 'Failed to fetch active corridors');
+  }
+});
 
 publicPilotRouter.get('/config', async (req, res) => {
   try {
@@ -85,6 +99,34 @@ adminPilotRouter.get('/corridors', async (_req, res) => {
     return res.json({ success: true, data: { corridors } });
   } catch (err) {
     return mapPilotError(res, err, 'Failed to load pilot corridors');
+  }
+});
+
+adminPilotRouter.post('/corridors', async (req, res) => {
+  try {
+    const corridor = await pilotConfigService.createCorridor(
+      req.user!.id,
+      {
+        code: String(req.body?.code || ''),
+        name: String(req.body?.name || ''),
+        cityOrigin: String(req.body?.cityOrigin || ''),
+        cityDestination: String(req.body?.cityDestination || ''),
+        state: String(req.body?.state || ''),
+        highwayCode: typeof req.body?.highwayCode === 'string' ? req.body.highwayCode : undefined,
+        centerLat: Number(req.body?.centerLat),
+        centerLng: Number(req.body?.centerLng),
+        corridorRadiusKm: req.body?.corridorRadiusKm !== undefined ? Number(req.body.corridorRadiusKm) : 25,
+        stage: req.body?.stage ? (String(req.body.stage).toUpperCase() as PilotStage) : PilotStage.OPEN_CORRIDOR,
+        defaultMapsProvider: req.body?.defaultMapsProvider
+          ? (String(req.body.defaultMapsProvider).toUpperCase() as MapsProviderType)
+          : MapsProviderType.MOCK,
+        payoutSlaHours: req.body?.payoutSlaHours !== undefined ? Number(req.body.payoutSlaHours) : 24,
+      },
+      req
+    );
+    return res.status(201).json({ success: true, message: 'Expansion corridor created', data: { corridor } });
+  } catch (err) {
+    return mapPilotError(res, err, 'Failed to create expansion corridor');
   }
 });
 

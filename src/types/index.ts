@@ -75,6 +75,7 @@ export interface ProducePhoto {
 
 export interface Produce {
   id: string;
+  supplierId?: string;
   crop: string;
   quantity: number;
   unit?: ProduceUnit;
@@ -93,6 +94,7 @@ export interface Produce {
   managedByFpoId?: string | null;
   qualityGrade: string;
   expectedPrice: number;
+  bulkDiscountTiers?: BulkDiscountTier[] | null;
   status: 'AVAILABLE' | 'COMMITTED' | 'SOLD' | 'EXPIRED' | 'DRAFT';
   supplier?: {
     id: string;
@@ -382,7 +384,9 @@ export interface Order {
     pickupPointName?: string | null;
     pickupInstructions?: string | null;
     managedByFpoId?: string | null;
+    bulkDiscountTiers?: BulkDiscountTier[] | null;
   };
+  shipment?: LogisticsShipmentItem | null;
   pickupSlot?: PickupSlot | null;
   trip?: {
     id: string;
@@ -1045,6 +1049,169 @@ export interface AnalyticsFunnelStep {
   count: number;
   stepConversionPct: number;
   overallConversionPct: number;
+}
+
+export interface BulkDiscountTier {
+  minQty: number;
+  discountBps: number;
+}
+
+export interface ShipmentPingItem {
+  id: string;
+  shipmentId: string;
+  latitude: number;
+  longitude: number;
+  speedKmh?: number | null;
+  headingDeg?: number | null;
+  status: string;
+  recordedAt: string;
+}
+
+export interface LogisticsShipmentItem {
+  id: string;
+  orderId: string;
+  provider: 'MOCK' | 'PORTER' | 'DELHIVERY' | 'SHADOWFAX' | string;
+  externalTrackingId: string;
+  awbNumber?: string | null;
+  driverName?: string | null;
+  vehicleNumber?: string | null;
+  maskedDriverPhone?: string | null;
+  status: 'CREATED' | 'ASSIGNED' | 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'FAILED' | 'CANCELLED' | string;
+  currentLat?: number | null;
+  currentLng?: number | null;
+  etaMinutes?: number | null;
+  lastPingAt?: string | null;
+  deliveredAt?: string | null;
+  pings?: ShipmentPingItem[];
+}
+
+export interface PublicCorridorItem {
+  id: string;
+  code: string;
+  name: string;
+  cityOrigin: string;
+  cityDestination: string;
+  state: string;
+  highwayCode?: string | null;
+  stage: PilotStage;
+  defaultMapsProvider: 'MOCK' | 'GOOGLE' | 'MAPBOX' | 'OLA_MAPS' | 'OSRM' | string;
+  centerLat: number;
+  centerLng: number;
+  corridorRadiusKm: number;
+  activeProduceCount: number;
+  launchedAt?: string | null;
+}
+
+export interface B2bStandingOrderItem {
+  id: string;
+  buyerId: string;
+  supplierId: string;
+  produceId?: string | null;
+  crop: string;
+  qualityGrade: string;
+  quantityPerCycle: number;
+  maxPricePaisePerKg: number;
+  cadence: 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' | string;
+  deliveryLocation: string;
+  corridorCode?: string | null;
+  status: 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED' | string;
+  nextRunAt: string;
+  lastRunAt?: string | null;
+  totalCyclesExecuted: number;
+  buyer?: { id: string; name: string; location?: string | null };
+  supplier?: { id: string; name: string; location?: string | null; verificationStatus?: string };
+  produce?: {
+    id: string;
+    crop: string;
+    quantity: number;
+    expectedPrice: number;
+    bulkDiscountTiers?: BulkDiscountTier[] | null;
+  } | null;
+}
+
+export interface MapsTelemetryData {
+  activeGlobalProvider: string;
+  summary: {
+    totalRequests: number;
+    cacheHits: number;
+    cacheMisses: number;
+    cacheHitRatePct: number;
+    totalEstimatedCostPaise: number;
+    googleCounterfactualPaise: number;
+    projectedSavingsPaise: number;
+    projectedSavingsPct: number;
+  };
+  providerCatalog: Array<{
+    provider: string;
+    label: string;
+    costPerUncachedReqPaise: number;
+    requiresKey: boolean;
+    configured: boolean;
+  }>;
+  byProvider: Array<{
+    provider: string;
+    requests: number;
+    cacheHits: number;
+    cacheMisses: number;
+    avgLatencyMs: number;
+    totalEstimatedCostPaise: number;
+    unitCostPaise: number;
+  }>;
+  corridors: Array<{
+    code: string;
+    name: string;
+    cityOrigin: string;
+    cityDestination: string;
+    defaultMapsProvider: string;
+  }>;
+  disclosure: string;
+}
+
+export interface ScaleReadinessData {
+  architectureMode: string;
+  database: {
+    mode: string;
+    readReplicaConfigured: boolean;
+    writeTarget: string;
+    readTarget: string;
+  };
+  redis: {
+    healthy: boolean;
+    usedMemoryHuman: string;
+    keyspaceHits: number;
+    keyspaceMisses: number;
+    cacheHitRatePct: number;
+  };
+  queues: Array<{
+    name: string;
+    waiting: number;
+    active: number;
+    delayed: number;
+    failed: number;
+  }>;
+  moduleLatencies: Array<{
+    module: string;
+    sampleCount: number;
+    p50Ms: number;
+    p95Ms: number;
+    avgMs: number;
+  }>;
+  splitAdvisor: Array<{
+    module: string;
+    p95Ms: number;
+    sampleCount: number;
+    pendingQueueDepth: number;
+    recommendation: string;
+    rationale: string;
+  }>;
+  finops: {
+    monthlyBudgetUsd: number;
+    estimatedMonthlySpendUsd: number;
+    budgetUtilizationPct: number;
+    status: string;
+    costAllocationTags: string[];
+    recommendations: string[];
+  };
 }
 
 

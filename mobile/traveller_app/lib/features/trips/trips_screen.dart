@@ -21,6 +21,8 @@ class TripsScreen extends StatefulWidget {
 
 class _TripsScreenState extends State<TripsScreen> {
   List<TripModel> _trips = [];
+  List<PublicCorridorModel> _corridors = [];
+  String? _selectedCorridorCode;
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -53,9 +55,20 @@ class _TripsScreenState extends State<TripsScreen> {
       _error = null;
     });
     try {
-      final list = await widget.repository.fetchMyTrips();
+      final results = await Future.wait([
+        widget.repository.fetchMyTrips(),
+        widget.repository.fetchActiveCorridors(),
+      ]);
       if (!mounted) return;
-      setState(() => _trips = list);
+      final list = results[0] as List<TripModel>;
+      final corridors = results[1] as List<PublicCorridorModel>;
+      setState(() {
+        _trips = list;
+        _corridors = corridors;
+        if (_selectedCorridorCode == null && corridors.isNotEmpty) {
+          _selectedCorridorCode = corridors.first.code;
+        }
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -103,6 +116,50 @@ class _TripsScreenState extends State<TripsScreen> {
               children: [
                 Text(t('plan_trip'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
+                if (_corridors.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    key: const Key('corridor_picker_dropdown'),
+                    initialValue: _selectedCorridorCode,
+                    decoration: const InputDecoration(labelText: 'Highway Corridor'),
+                    items: _corridors
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c.code,
+                            child: Text('${c.code}: ${c.cityOrigin} → ${c.cityDestination}'),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (code) {
+                      if (code == null) return;
+                      final found = _corridors.firstWhere(
+                        (c) => c.code == code,
+                        orElse: () => _corridors.first,
+                      );
+                      setState(() {
+                        _selectedCorridorCode = code;
+                        _originCtrl.text = found.cityOrigin;
+                        _destCtrl.text = found.cityDestination;
+                        if (code == 'BLR_TMK_NH48') {
+                          _originLat = 12.9716;
+                          _originLng = 77.5946;
+                          _destLat = 13.3379;
+                          _destLng = 77.1173;
+                        } else if (code == 'BLR_MYS_NH275') {
+                          _originLat = 12.9716;
+                          _originLng = 77.5946;
+                          _destLat = 12.2958;
+                          _destLng = 76.6394;
+                        } else {
+                          _originLat = found.centerLat + 0.12;
+                          _originLng = found.centerLng + 0.12;
+                          _destLat = found.centerLat - 0.12;
+                          _destLng = found.centerLng - 0.12;
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Wrap(
                   spacing: 8,
                   children: [

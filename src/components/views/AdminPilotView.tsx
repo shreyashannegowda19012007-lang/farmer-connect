@@ -6,6 +6,7 @@ import {
   FeatureFlagItem,
   PilotKpiDashboardData,
   PilotStage,
+  PublicCorridorItem,
   Role,
 } from '../../types';
 
@@ -17,6 +18,8 @@ function formatInr(paise: number): string {
 }
 
 export function AdminPilotView() {
+  const [selectedCorridor, setSelectedCorridor] = useState('BLR_MYS_NH275');
+  const [corridorsList, setCorridorsList] = useState<PublicCorridorItem[]>([]);
   const [dashboard, setDashboard] = useState<PilotKpiDashboardData | null>(null);
   const [invites, setInvites] = useState<BetaInviteCodeItem[]>([]);
   const [flags, setFlags] = useState<FeatureFlagItem[]>([]);
@@ -30,15 +33,19 @@ export function AdminPilotView() {
   const [success, setSuccess] = useState('');
   const stageInitializedRef = useRef(false);
 
+  const effectiveCorridor = selectedCorridor === 'ALL' ? 'BLR_MYS_NH275' : selectedCorridor;
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [kpiRes, invRes, flagRes] = await Promise.all([
-        apiFetch('/admin/pilot/kpis?corridorCode=BLR_MYS_NH275'),
-        apiFetch('/admin/pilot/invites?corridorCode=BLR_MYS_NH275'),
+      const [corRes, kpiRes, invRes, flagRes] = await Promise.all([
+        apiFetch('/corridors'),
+        apiFetch(`/admin/pilot/kpis?corridorCode=${encodeURIComponent(selectedCorridor)}`),
+        apiFetch(`/admin/pilot/invites?corridorCode=${encodeURIComponent(effectiveCorridor)}`),
         apiFetch('/admin/pilot/flags'),
       ]);
+      setCorridorsList(corRes.data?.corridors || []);
       const data = kpiRes.data as PilotKpiDashboardData;
       setDashboard(data);
       if (!stageInitializedRef.current) {
@@ -48,11 +55,11 @@ export function AdminPilotView() {
       setInvites(invRes.data?.invites || []);
       setFlags(flagRes.data?.flags || []);
     } catch (e: any) {
-      setError(e.message || 'Failed to load NH275 Pilot Command Center');
+      setError(e.message || 'Failed to load Pilot Command Center');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedCorridor, effectiveCorridor]);
 
   useEffect(() => {
     void loadAll();
@@ -64,14 +71,14 @@ export function AdminPilotView() {
     setError('');
     setSuccess('');
     try {
-      const res = await apiFetch('/admin/pilot/corridors/BLR_MYS_NH275', {
+      const res = await apiFetch(`/admin/pilot/corridors/${encodeURIComponent(effectiveCorridor)}`, {
         method: 'PATCH',
         data: { stage: stageSelect },
       });
       const savedStage = (res.data?.corridor?.stage || stageSelect) as PilotStage;
       setStageSelect(savedStage);
       await loadAll();
-      setSuccess(`Corridor BLR_MYS_NH275 stage updated to ${savedStage}.`);
+      setSuccess(`Corridor ${effectiveCorridor} stage updated to ${savedStage}.`);
     } catch (e: any) {
       setError(e.message || 'Failed to update corridor stage');
     } finally {
@@ -213,6 +220,27 @@ export function AdminPilotView() {
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select
+            id="pilot-corridor-select"
+            aria-label="Select Corridor Scope"
+            value={selectedCorridor}
+            onChange={e => {
+              stageInitializedRef.current = false;
+              setSelectedCorridor(e.target.value);
+            }}
+            style={{ fontSize: 12, padding: '6px 10px' }}
+          >
+            <option value="ALL">ALL CORRIDORS (Aggregated)</option>
+            {corridorsList.length > 0 ? (
+              corridorsList.map(c => (
+                <option key={c.code} value={c.code}>
+                  {c.code} ({c.cityOrigin} → {c.cityDestination})
+                </option>
+              ))
+            ) : (
+              <option value="BLR_MYS_NH275">BLR_MYS_NH275</option>
+            )}
+          </select>
           <button
             id="pilot-run-snapshot-btn"
             type="button"

@@ -23,6 +23,7 @@ class OrdersScreen extends StatefulWidget {
 
 class _OrdersScreenState extends State<OrdersScreen> {
   List<FarmerOrderModel> _orders = [];
+  List<StandingOrderSummaryModel> _standingOrders = [];
   bool _loading = true;
   String? _error;
 
@@ -38,9 +39,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
       _error = null;
     });
     try {
-      final list = await widget.repository.fetchMyOrders();
+      final results = await Future.wait([
+        widget.repository.fetchMyOrders(),
+        widget.repository.fetchStandingOrders(),
+      ]);
       if (!mounted) return;
-      setState(() => _orders = list);
+      setState(() {
+        _orders = results[0] as List<FarmerOrderModel>;
+        _standingOrders = results[1] as List<StandingOrderSummaryModel>;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -53,6 +60,20 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (next == null) return;
     try {
       await widget.repository.advanceStatus(order.id, next);
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _dispatchShipment(FarmerOrderModel order) async {
+    try {
+      await widget.repository.dispatchShipment(order.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Logistics shipment dispatched')),
+        );
+      }
       await _load();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -211,6 +232,34 @@ class _OrdersScreenState extends State<OrdersScreen> {
         children: [
           Text('${t('tab_orders')} (${_orders.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
+          if (_standingOrders.isNotEmpty) ...[
+            Card(
+              color: const Color(0xFFF3F8F5),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Incoming B2B Standing Orders (${_standingOrders.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    ),
+                    const SizedBox(height: 6),
+                    ..._standingOrders.take(3).map(
+                          (s) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              '• ${s.buyerName}: ${s.quantityPerCycle} kg ${s.crop} (${s.cadence} · ${s.status}, ${s.totalCyclesExecuted} cycles)',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (_orders.isEmpty)
             const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('No buyer orders yet.')))
           else
@@ -247,7 +296,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           padding: const EdgeInsets.only(top: 4),
                           child: Text('Route: ${order.tripRouteLabel}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
                         ),
-                      if (next != null || order.canConfirmHandover || order.canMarkNoShow) ...[
+                      if (order.shipmentStatus != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Chip(
+                            label: Text(
+                              'Shipment: ${order.shipmentStatus}${order.shipmentEtaMinutes != null ? ' · ETA ${order.shipmentEtaMinutes}m' : ''}',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            backgroundColor: const Color(0xFFE6F4EA),
+                          ),
+                        ),
+                      if (next != null || order.canConfirmHandover || order.canMarkNoShow || order.canDispatchShipment) ...[
                         const SizedBox(height: 10),
                         Wrap(
                           spacing: 8,
@@ -257,6 +317,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               ElevatedButton(
                                 onPressed: () => _advance(order),
                                 child: Text('${t('advance_order')}: $next'),
+                              ),
+                            if (order.canDispatchShipment)
+                              OutlinedButton.icon(
+                                key: Key('dispatch_shipment_btn_${order.id}'),
+                                onPressed: () => _dispatchShipment(order),
+                                icon: const Icon(Icons.local_shipping_outlined, size: 16),
+                                label: const Text('Dispatch Logistics'),
                               ),
                             if (order.canConfirmHandover)
                               ElevatedButton.icon(

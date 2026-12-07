@@ -35,4 +35,19 @@ class OrdersRepository {
       if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
     });
   }
+
+  Future<void> dispatchShipment(String orderId, {String provider = 'MOCK'}) async {
+    await _api.postJson('/orders/$orderId/shipment', {'provider': provider});
+  }
+
+  Future<List<StandingOrderSummaryModel>> fetchStandingOrders() async {
+    try {
+      final res = await _api.getJson('/b2b/standing-orders/mine');
+      final data = res['data'] as Map<String, dynamic>? ?? const {};
+      final list = (data['standingOrders'] as List?) ?? const [];
+      return list.map((e) => StandingOrderSummaryModel.fromJson(e as Map<String, dynamic>)).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
 }

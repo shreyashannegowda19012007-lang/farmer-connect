@@ -45,6 +45,52 @@ export async function isRedisHealthy(): Promise<boolean> {
   return ensureRedisConnected();
 }
 
+export async function getRedisRuntimeStats(): Promise<{
+  healthy: boolean;
+  usedMemoryHuman: string;
+  keyspaceHits: number;
+  keyspaceMisses: number;
+  cacheHitRatePct: number;
+}> {
+  try {
+    const connected = await ensureRedisConnected();
+    if (!connected) {
+      return {
+        healthy: false,
+        usedMemoryHuman: '0B',
+        keyspaceHits: 0,
+        keyspaceMisses: 0,
+        cacheHitRatePct: 0,
+      };
+    }
+    const client = getRedisClient();
+    const [memInfo, statsInfo] = await Promise.all([client.info('memory'), client.info('stats')]);
+    const memMatch = memInfo.match(/used_memory_human:([^\r\n]+)/);
+    const hitsMatch = statsInfo.match(/keyspace_hits:(\d+)/);
+    const missesMatch = statsInfo.match(/keyspace_misses:(\d+)/);
+    const keyspaceHits = hitsMatch ? Number(hitsMatch[1]) : 0;
+    const keyspaceMisses = missesMatch ? Number(missesMatch[1]) : 0;
+    const total = keyspaceHits + keyspaceMisses;
+    const cacheHitRatePct = total > 0 ? Number(((keyspaceHits * 100) / total).toFixed(1)) : 0;
+
+    return {
+      healthy: true,
+      usedMemoryHuman: memMatch ? memMatch[1].trim() : 'unknown',
+      keyspaceHits,
+      keyspaceMisses,
+      cacheHitRatePct,
+    };
+  } catch {
+    return {
+      healthy: false,
+      usedMemoryHuman: '0B',
+      keyspaceHits: 0,
+      keyspaceMisses: 0,
+      cacheHitRatePct: 0,
+    };
+  }
+}
+
 export function createRedisRateLimitStore(prefix: string): RedisStore | undefined {
   if (ENV.NODE_ENV === 'test' || process.env.NODE_ENV === 'test') {
     return undefined;

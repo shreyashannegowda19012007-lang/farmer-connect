@@ -50,3 +50,16 @@ resource "aws_db_instance" "postgres" {
   enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
   tags                        = var.tags
 }
+
+resource "aws_db_instance" "postgres_read_replica" {
+  count                  = var.read_replica_enabled ? 1 : 0
+  identifier             = "${var.name_prefix}-pg16-read-replica"
+  replicate_source_db    = aws_db_instance.postgres.identifier
+  instance_class         = var.read_replica_instance_class
+  storage_type           = "gp3"
+  storage_encrypted      = true
+  vpc_security_group_ids = [var.rds_sg_id]
+  publicly_accessible    = false
+  skip_final_snapshot    = true
+  tags                   = merge(var.tags, { Role = "read-replica" })
+}

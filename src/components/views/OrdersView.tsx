@@ -5,6 +5,7 @@ import { DisputeReasonType, Role, Order, HandoverPass } from '../../types';
 import { PaymentWidget } from '../PaymentWidget';
 import { QrCodeSvg } from '../QrCodeSvg';
 import { OrderChatPanel } from '../OrderChatPanel';
+import { ShipmentTrackerPanel } from '../ShipmentTrackerPanel';
 
 export function OrdersView({
   orders,
@@ -485,6 +486,9 @@ export function OrdersView({
                     </button>
                   </div>
                 )}
+
+                {/* B2B Partner Logistics & Live GPS Tracker */}
+                <ShipmentTrackerPanel order={o} role={role} onOrderMutated={onOrderMutated} />
 
                 {/* Payment and Escrow sub-widget */}
                 <PaymentWidget order={o} role={role} onEscrowReleased={onEscrowReleased} />

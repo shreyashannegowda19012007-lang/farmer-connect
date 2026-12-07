@@ -1,6 +1,6 @@
 import { Request } from 'express';
 import { AiExecutionMode, AuditAction, OrderStatus, RequirementStatus, Role } from '@prisma/client';
-import { prisma } from '../../../infra/prisma';
+import { prisma, prismaRead } from '../../../infra/prisma';
 import { auditService } from '../../audit/audit.service';
 import { normalizeCrop } from '../../../utils/validation';
 
@@ -53,12 +53,12 @@ export class ForecastingService {
     const regionFilter = params.region?.trim();
 
     const [marketPoints, completedOrders] = await Promise.all([
-      prisma.marketPricePoint.findMany({
+      prismaRead.marketPricePoint.findMany({
         where: { crop: { equals: cleanCrop, mode: 'insensitive' } },
         orderBy: { recordedDate: 'asc' },
         take: 180,
       }),
-      prisma.order.findMany({
+      prismaRead.order.findMany({
         where: {
           status: { in: [OrderStatus.DELIVERED, OrderStatus.PICKED_UP] },
           produce: { crop: { equals: cleanCrop, mode: 'insensitive' } },

@@ -1,6 +1,6 @@
 import { Request } from 'express';
 import { AuditAction, OrderStatus, PaymentStatus, Role } from '@prisma/client';
-import { prisma } from '../../infra/prisma';
+import { prisma, prismaRead } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
 
 export type WarehouseTable = 'events' | 'orders' | 'payments' | 'price_points';
@@ -41,24 +41,24 @@ export class AnalyticsDashboardService {
       activeVerifiedFarmers,
       latestEvaluations,
     ] = await Promise.all([
-      prisma.analyticsEvent.count({ where: { createdAt: { gte: since } } }),
-      prisma.$queryRaw<Array<{ c: bigint }>>`
+      prismaRead.analyticsEvent.count({ where: { createdAt: { gte: since } } }),
+      prismaRead.$queryRaw<Array<{ c: bigint }>>`
         SELECT COUNT(DISTINCT "userId") AS c FROM "AnalyticsEvent"
         WHERE "userId" IS NOT NULL AND "createdAt" >= ${d1}
       `,
-      prisma.$queryRaw<Array<{ c: bigint }>>`
+      prismaRead.$queryRaw<Array<{ c: bigint }>>`
         SELECT COUNT(DISTINCT "userId") AS c FROM "AnalyticsEvent"
         WHERE "userId" IS NOT NULL AND "createdAt" >= ${d7}
       `,
-      prisma.$queryRaw<Array<{ c: bigint }>>`
+      prismaRead.$queryRaw<Array<{ c: bigint }>>`
         SELECT COUNT(DISTINCT "userId") AS c FROM "AnalyticsEvent"
         WHERE "userId" IS NOT NULL AND "createdAt" >= ${since}
       `,
-      prisma.order.findMany({
+      prismaRead.order.findMany({
         where: { createdAt: { gte: since } },
         select: { id: true, buyerId: true, status: true },
       }),
-      prisma.payment.aggregate({
+      prismaRead.payment.aggregate({
         where: {
           status: { in: [PaymentStatus.CAPTURED, PaymentStatus.REFUNDED] },
           createdAt: { gte: since },
@@ -66,14 +66,14 @@ export class AnalyticsDashboardService {
         _sum: { amount: true, refundedAmountPaise: true },
         _count: { _all: true },
       }),
-      prisma.user.count({
+      prismaRead.user.count({
         where: {
           role: { in: [Role.FARMER, Role.FPO] },
           verificationStatus: 'VERIFIED',
           deletedAt: null,
         },
       }),
-      prisma.user.count({
+      prismaRead.user.count({
         where: {
           role: { in: [Role.FARMER, Role.FPO] },
           verificationStatus: 'VERIFIED',
@@ -81,7 +81,7 @@ export class AnalyticsDashboardService {
           produce: { some: { updatedAt: { gte: since } } },
         },
       }),
-      prisma.aiModelEvaluation.findMany({
+      prismaRead.aiModelEvaluation.findMany({
         orderBy: { evaluatedAt: 'desc' },
         take: 25,
       }),

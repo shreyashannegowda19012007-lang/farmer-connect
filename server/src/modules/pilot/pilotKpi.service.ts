@@ -9,8 +9,9 @@ import {
   SupportTicketStatus,
   VerificationStatus,
 } from '@prisma/client';
-import { prisma } from '../../infra/prisma';
+import { prisma, prismaRead } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
+import { pilotConfigService } from './pilotConfig.service';
 
 const DEFAULT_CORRIDOR_CODE = 'BLR_MYS_NH275';
 
@@ -64,8 +65,19 @@ function serializeSnapshot(s: {
 export class PilotKpiService {
   async computeLiveMetrics(corridorCode = DEFAULT_CORRIDOR_CODE) {
     const cleanCode = corridorCode.trim().toUpperCase();
-    const corridor = await prisma.pilotCorridor.findUnique({ where: { code: cleanCode } });
-    if (!corridor) throw new Error('CORRIDOR_NOT_FOUND');
+    const isAll = cleanCode === 'ALL';
+    const primaryOrTargetCorridor = isAll
+      ? await prismaRead.pilotCorridor.findFirst({ where: { isActive: true }, orderBy: { createdAt: 'asc' } })
+      : await prismaRead.pilotCorridor.findUnique({ where: { code: cleanCode } });
+    if (!primaryOrTargetCorridor) throw new Error('CORRIDOR_NOT_FOUND');
+
+    const corridor = isAll
+      ? {
+          ...primaryOrTargetCorridor,
+          code: 'ALL',
+          name: 'All Active Corridors (Aggregated)',
+        }
+      : primaryOrTargetCorridor;
 
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400_000);
@@ -84,8 +96,9 @@ export class PilotKpiService {
       openSupportTickets,
       openDisputes,
       historicalSnapshotsRaw,
+      corridorsBreakdown,
     ] = await Promise.all([
-      prisma.user.count({
+      prismaRead.user.count({
         where: {
           role: { in: [Role.FARMER, Role.FPO] },
           verificationStatus: VerificationStatus.VERIFIED,
@@ -93,16 +106,16 @@ export class PilotKpiService {
           deletedAt: null,
         },
       }),
-      prisma.order.count({
+      prismaRead.order.count({
         where: { createdAt: { gte: thirtyDaysAgo } },
       }),
-      prisma.order.count({
+      prismaRead.order.count({
         where: { status: { in: [OrderStatus.PICKED_UP, OrderStatus.DELIVERED] } },
       }),
-      prisma.order.count({
+      prismaRead.order.count({
         where: { status: OrderStatus.NO_SHOW },
       }),
-      prisma.order.count({
+      prismaRead.order.count({
         where: {
           status: OrderStatus.CANCELLED,
           events: {
@@ -120,15 +133,15 @@ export class PilotKpiService {
           },
         },
       }),
-      prisma.payment.aggregate({
+      prismaRead.payment.aggregate({
         where: { status: { in: [PaymentStatus.CAPTURED, PaymentStatus.REFUNDED] } },
         _count: { _all: true },
         _sum: { amount: true, refundedAmountPaise: true },
       }),
-      prisma.payment.count({
+      prismaRead.payment.count({
         where: { status: PaymentStatus.FAILED },
       }),
-      prisma.farmerPayout.findMany({
+      prismaRead.farmerPayout.findMany({
         where: { status: { not: PayoutStatus.REVERSED } },
         select: {
           status: true,
@@ -138,12 +151,12 @@ export class PilotKpiService {
           transferredAt: true,
         },
       }),
-      prisma.review.aggregate({
+      prismaRead.review.aggregate({
         where: { isHidden: false },
         _avg: { rating: true },
         _count: { rating: true },
       }),
-      prisma.supportTicket.count({
+      prismaRead.supportTicket.count({
         where: {
           status: {
             in: [
@@ -154,18 +167,19 @@ export class PilotKpiService {
           },
         },
       }),
-      prisma.dispute.count({
+      prismaRead.dispute.count({
         where: {
           status: {
             in: [DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW, DisputeStatus.AWAITING_EVIDENCE],
           },
         },
       }),
-      prisma.pilotDailyMetricSnapshot.findMany({
-        where: { corridorId: corridor.id },
+      prismaRead.pilotDailyMetricSnapshot.findMany({
+        where: isAll ? undefined : { corridorId: primaryOrTargetCorridor.id },
         orderBy: { snapshotDate: 'desc' },
         take: 30,
       }),
+      pilotConfigService.listPublicCorridors(),
     ]);
 
     const pickupEligibleCount = pickupCompletedCount + noShowCount + postConfirmCancelledCount;
@@ -292,6 +306,7 @@ export class PilotKpiService {
         netContributionMarginPaise,
       },
       snapshots: historicalSnapshotsRaw.map(serializeSnapshot).reverse(),
+      corridorsBreakdown,
     };
   }
 

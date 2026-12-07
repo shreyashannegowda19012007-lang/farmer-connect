@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.7.0
+  version: 1.8.0
   description: |
-    Farmer Connect supply-chain, highway route-pickup, payments/settlements, trust/ops, pilot readiness, and Phase 7 Data, AI & Optimisation API (Event Analytics & BigQuery/Redshift Warehouse Export, Hosted/Sharp Vision Quality Grading + Ground Truth Tracking, Holt-Linear Statistical Price Guidance & OLS Seasonal Demand Forecasting, Multi-Factor Matching & Corridor Ranking, Grounded Role/Order Chat Assistant, Personalised Recommendations, and Automated AI Evaluation Gate).
+    Farmer Connect supply-chain, multi-corridor highway route-pickup, pluggable maps & cost telemetry, payments/settlements, logistics partner webhooks & GPS tracking, B2B bulk tiers & standing orders, AI/Data Analytics, and FinOps split-readiness API.
     When `PAYMENT_PROVIDER=mock` or `RAZORPAY_MODE=test`, payments run in Simulation / Test Mode; live funds require explicit `PAYMENT_PROVIDER=razorpay` + `RAZORPAY_MODE=live` credentials.
 servers:
   - url: http://localhost:3001
@@ -60,6 +60,21 @@ components:
     WebhookStatus:
       type: string
       enum: [RECEIVED, PROCESSED, IGNORED, FAILED]
+    MapsProviderType:
+      type: string
+      enum: [MOCK, GOOGLE, MAPBOX, OLA_MAPS, OSRM]
+    LogisticsProviderType:
+      type: string
+      enum: [MOCK, PORTER, DELHIVERY, SHADOWFAX]
+    ShipmentStatus:
+      type: string
+      enum: [CREATED, ASSIGNED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, FAILED, CANCELLED]
+    StandingOrderCadence:
+      type: string
+      enum: [WEEKLY, BIWEEKLY, MONTHLY]
+    StandingOrderStatus:
+      type: string
+      enum: [ACTIVE, PAUSED, COMPLETED, CANCELLED]
     EscrowEntryType:
       type: string
       enum: [ESCROW_LOCKED, ESCROW_RELEASED, ESCROW_CANCELLED]
@@ -2020,6 +2035,13 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         '200': { description: Pilot corridor list }
+    post:
+      summary: Create and launch a new expansion highway corridor (ADMIN only)
+      tags: [Admin, Corridors]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Corridor created }
+        '409': { description: Duplicate corridor code }
   /api/admin/pilot/corridors/{code}:
     patch:
       summary: Update pilot corridor enrollment stage (CLOSED_BETA | OPEN_CORRIDOR | PAUSED) and thresholds (ADMIN only)
@@ -2258,3 +2280,115 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         '200': { description: Dispatch count }
+  /api/corridors:
+    get:
+      summary: Public multi-corridor directory with active produce counts and ETag caching
+      tags: [Corridors]
+      responses:
+        '200': { description: 'Active corridors, highway metadata, and active produce counts' }
+  /api/admin/scale/maps-telemetry:
+    get:
+      summary: Pluggable Maps provider usage, Redis cache hit-rate, and counterfactual Google cost savings (ADMIN only)
+      tags: [Admin, Scale]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: 'Maps telemetry, cache hit rate, and projected savings' }
+  /api/admin/scale/maps-provider:
+    patch:
+      summary: Dynamically switch global or per-corridor maps routing provider (ADMIN only)
+      tags: [Admin, Scale]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Active maps provider updated and cache invalidated }
+  /api/admin/scale/readiness:
+    get:
+      summary: Database read-replica mode, Redis stats, BullMQ depths, FinOps budget, and monolith split advisor (ADMIN only)
+      tags: [Admin, Scale]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: 'Infrastructure readiness, module p95 latencies, and split recommendations' }
+  /api/admin/scale/finops-check:
+    post:
+      summary: Execute audited FinOps budget & split-readiness check (ADMIN only)
+      tags: [Admin, Scale]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Audited FinOps report }
+  /api/orders/{orderId}/shipment:
+    post:
+      summary: Dispatch B2B logistics shipment via pluggable LogisticsProvider (Supplier, FPO, or Admin)
+      tags: [Logistics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Shipment dispatched with AWB and initial GPS ping }
+        '409': { description: Shipment already exists }
+    get:
+      summary: Get live logistics shipment status, masked driver details, and GPS pings (Order Buyer, Supplier, or Admin)
+      tags: [Logistics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: 'Shipment details, ETA, and tracking ping timeline' }
+        '403': { description: Access denied to non-participants }
+  /api/orders/{orderId}/shipment/ping:
+    post:
+      summary: Record validated GPS coordinate ping and broadcast over Socket.IO order room
+      tags: [Logistics]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: GPS ping persisted and broadcast }
+        '400': { description: Invalid GPS coordinates }
+  /api/webhooks/logistics/{provider}:
+    post:
+      summary: Raw-body HMAC-SHA256 verified and deduplicated Logistics Partner Webhook ingestion
+      tags: [Webhooks, Logistics]
+      parameters:
+        - { in: path, name: provider, required: true, schema: { type: string, enum: [mock, porter, delhivery, shadowfax] } }
+      responses:
+        '200': { description: Webhook processed or deduplicated idempotently }
+        '401': { description: Invalid HMAC-SHA256 signature }
+  /api/b2b/standing-orders:
+    post:
+      summary: Create recurring B2B wholesale standing order on shared verified inventory (BUYER only)
+      tags: [B2B]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Standing order created }
+  /api/b2b/standing-orders/mine:
+    get:
+      summary: List buyer outgoing or farmer/FPO incoming recurring standing orders
+      tags: [B2B]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Standing orders list }
+  /api/b2b/standing-orders/{id}:
+    patch:
+      summary: Update standing order status (ACTIVE, PAUSED, CANCELLED)
+      tags: [B2B]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Standing order status updated }
+  /api/b2b/standing-orders/{id}/execute:
+    post:
+      summary: Atomically execute a standing order cycle with bulk discount tiers on shared supply pool
+      tags: [B2B]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Recurring B2B order placed cleanly }
+        '409': { description: Insufficient shared stock or price exceeds cap }
+  /api/admin/b2b/standing-orders/run-due:
+    post:
+      summary: Trigger scheduler sweep across all due active B2B standing orders (ADMIN only)
+      tags: [Admin, B2B]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Executed and skipped counts }

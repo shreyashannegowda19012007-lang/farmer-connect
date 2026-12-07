@@ -115,6 +115,7 @@ aiRouter.get('/price-guidance', authenticate, async (req, res) => {
       req.user!.role,
       req
     );
+    res.setHeader('Cache-Control', 'private, max-age=60, stale-while-revalidate=120');
     return res.json({ success: true, data });
   } catch (err) {
     req.log?.error({ err }, 'Price guidance error');

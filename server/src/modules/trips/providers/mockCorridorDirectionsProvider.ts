@@ -116,6 +116,7 @@ const NH48_WAYPOINTS: LatLng[] = [
 
 export class MockCorridorDirectionsProvider implements DirectionsProvider {
   readonly mode = 'mock' as const;
+  readonly costPerUncachedCallPaise = 0;
 
   async getRoute(origin: LatLng, destination: LatLng): Promise<DirectionsRoute> {
     let points: LatLng[] = [];

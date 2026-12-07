@@ -12,6 +12,10 @@ class FarmerOrderModel {
     this.pickupSlotStart,
     this.pickupSlotEnd,
     this.tripRouteLabel,
+    this.shipmentStatus,
+    this.shipmentTrackingId,
+    this.shipmentProvider,
+    this.shipmentEtaMinutes,
   });
 
   final String id;
@@ -26,6 +30,15 @@ class FarmerOrderModel {
   final String? pickupSlotStart;
   final String? pickupSlotEnd;
   final String? tripRouteLabel;
+  final String? shipmentStatus;
+  final String? shipmentTrackingId;
+  final String? shipmentProvider;
+  final int? shipmentEtaMinutes;
+
+  bool get canDispatchShipment =>
+      !isRoutePickup &&
+      shipmentStatus == null &&
+      (status == 'CONFIRMED' || status == 'PROCESSING' || status == 'PICKUP');
 
   bool get isRoutePickup => fulfillmentMode == 'ROUTE_PICKUP';
 
@@ -63,6 +76,7 @@ class FarmerOrderModel {
     final buyer = json['buyer'] as Map<String, dynamic>? ?? const {};
     final slot = json['pickupSlot'] as Map<String, dynamic>?;
     final trip = json['trip'] as Map<String, dynamic>?;
+    final shipment = json['shipment'] as Map<String, dynamic>?;
     final tripRoute = trip != null && trip['originName'] != null && trip['destinationName'] != null
         ? '${trip['originName']} → ${trip['destinationName']}'
         : null;
@@ -79,6 +93,46 @@ class FarmerOrderModel {
       pickupSlotStart: slot?['slotStart']?.toString(),
       pickupSlotEnd: slot?['slotEnd']?.toString(),
       tripRouteLabel: tripRoute,
+      shipmentStatus: shipment?['status']?.toString(),
+      shipmentTrackingId: shipment?['externalTrackingId']?.toString(),
+      shipmentProvider: shipment?['provider']?.toString(),
+      shipmentEtaMinutes: (shipment?['etaMinutes'] as num?)?.toInt(),
+    );
+  }
+}
+
+class StandingOrderSummaryModel {
+  const StandingOrderSummaryModel({
+    required this.id,
+    required this.crop,
+    required this.qualityGrade,
+    required this.quantityPerCycle,
+    required this.cadence,
+    required this.status,
+    required this.buyerName,
+    required this.totalCyclesExecuted,
+  });
+
+  final String id;
+  final String crop;
+  final String qualityGrade;
+  final double quantityPerCycle;
+  final String cadence;
+  final String status;
+  final String buyerName;
+  final int totalCyclesExecuted;
+
+  factory StandingOrderSummaryModel.fromJson(Map<String, dynamic> json) {
+    final buyer = json['buyer'] as Map<String, dynamic>? ?? const {};
+    return StandingOrderSummaryModel(
+      id: (json['id'] ?? '').toString(),
+      crop: (json['crop'] ?? '').toString(),
+      qualityGrade: (json['qualityGrade'] ?? '').toString(),
+      quantityPerCycle: (json['quantityPerCycle'] as num?)?.toDouble() ?? 0,
+      cadence: (json['cadence'] ?? 'WEEKLY').toString(),
+      status: (json['status'] ?? 'ACTIVE').toString(),
+      buyerName: (buyer['name'] ?? 'Buyer').toString(),
+      totalCyclesExecuted: (json['totalCyclesExecuted'] as num?)?.toInt() ?? 0,
     );
   }
 }

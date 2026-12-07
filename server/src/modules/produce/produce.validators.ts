@@ -24,6 +24,37 @@ export interface ProduceFilters {
   unit?: ProduceUnit;
   verifiedOnly?: boolean;
   availableNow?: boolean;
+  corridorCode?: string;
+}
+
+export interface BulkDiscountTier {
+  minQty: number;
+  discountBps: number;
+}
+
+export function validateBulkDiscountTiers(raw: unknown): { tiers?: BulkDiscountTier[] | null; error?: string } {
+  if (raw === undefined) return {};
+  if (raw === null) return { tiers: null };
+  if (!Array.isArray(raw)) {
+    return { error: 'bulkDiscountTiers must be an array of { minQty, discountBps }' };
+  }
+  const normalized: BulkDiscountTier[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') {
+      return { error: 'Invalid bulkDiscountTiers entry' };
+    }
+    const minQty = Number((item as any).minQty);
+    const discountBps = Number((item as any).discountBps);
+    if (!Number.isFinite(minQty) || minQty <= 0) {
+      return { error: 'Each bulkDiscountTier minQty must be positive' };
+    }
+    if (!Number.isInteger(discountBps) || discountBps < 1 || discountBps > 5000) {
+      return { error: 'Each bulkDiscountTier discountBps must be an integer between 1 and 5000' };
+    }
+    normalized.push({ minQty: roundQuantity(minQty), discountBps });
+  }
+  normalized.sort((a, b) => a.minQty - b.minQty);
+  return { tiers: normalized };
 }
 
 function getQueryString(val: unknown): string | undefined {
@@ -100,6 +131,11 @@ export function parseProduceFilters(req: Request, allowStatusFilter = false): Pr
 
   if (q.verifiedOnly === 'true') filters.verifiedOnly = true;
   if (q.availableNow === 'true') filters.availableNow = true;
+
+  const corridorCode = getQueryString(q.corridorCode);
+  if (corridorCode && corridorCode.toUpperCase() !== 'ALL') {
+    filters.corridorCode = corridorCode.toUpperCase();
+  }
 
   if (allowStatusFilter) {
     const status = getQueryString(q.status);
@@ -269,6 +305,11 @@ export function validateCreateProduceBody(body: Record<string, unknown>) {
     requestedStatus = status;
   }
 
+  const parsedTiers = validateBulkDiscountTiers(body.bulkDiscountTiers);
+  if (parsedTiers.error) {
+    return { error: parsedTiers.error };
+  }
+
   return {
     data: {
       crop: crop.trim(),
@@ -277,6 +318,7 @@ export function validateCreateProduceBody(body: Record<string, unknown>) {
       location: location.trim(),
       qualityGrade: qualityGrade.trim(),
       expectedPrice: Math.round(expectedPrice * 100) / 100,
+      bulkDiscountTiers: parsedTiers.tiers ?? undefined,
       latitude: typeof latitude === 'number' ? latitude : undefined,
       longitude: typeof longitude === 'number' ? longitude : undefined,
       farmId: typeof farmId === 'string' ? farmId : undefined,

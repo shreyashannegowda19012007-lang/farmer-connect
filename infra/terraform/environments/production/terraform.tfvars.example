@@ -1,0 +1,10 @@
+aws_region                     = "ap-south-1"
+environment                    = "production"
+db_instance_class              = "db.t4g.medium"
+db_read_replica_enabled        = true
+db_read_replica_instance_class = "db.t4g.small"
+redis_node_type                = "cache.t4g.small"
+acm_certificate_arn            = "arn:aws:acm:ap-south-1:123456789012:certificate/replace-me"
+cors_origins                   = "https://app.farmerconnect.in,https://admin.farmerconnect.in"
+alert_email                    = "oncall@farmerconnect.in"
+monthly_budget_usd             = "300"

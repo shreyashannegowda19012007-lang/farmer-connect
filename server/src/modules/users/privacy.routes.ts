@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ENV } from '../../config/env';
 import { authenticate } from '../../infra/middleware/auth';
+import { sendCachedJson } from '../../infra/middleware/httpCache';
 import { privacyService } from './privacy.service';
 
 export const userPrivacyRouter = Router();
@@ -50,8 +51,8 @@ userPrivacyRouter.post('/me/delete-account', authenticate, async (req, res) => {
   }
 });
 
-legalRouter.get('/privacy-policy', (_req, res) => {
-  return res.json({
+legalRouter.get('/privacy-policy', (req, res) => {
+  return sendCachedJson(req, res, {
     success: true,
     data: {
       version: 'dpdp-2026-v1',
@@ -74,11 +75,11 @@ legalRouter.get('/privacy-policy', (_req, res) => {
         isLivePayments: ENV.PAYMENT_PROVIDER === 'razorpay' && ENV.RAZORPAY_MODE === 'live',
       },
     },
-  });
+  }, 120);
 });
 
-legalRouter.get('/terms', (_req, res) => {
-  return res.json({
+legalRouter.get('/terms', (req, res) => {
+  return sendCachedJson(req, res, {
     success: true,
     data: {
       version: 'dpdp-2026-v1',
@@ -94,5 +95,5 @@ legalRouter.get('/terms', (_req, res) => {
           ? 'Live Razorpay Route settlement active.'
           : 'Simulated / Sandbox test mode active when PAYMENT_PROVIDER=mock or RAZORPAY_MODE=test.',
     },
-  });
+  }, 120);
 });

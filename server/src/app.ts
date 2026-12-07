@@ -10,6 +10,7 @@ import { ENV, validateEnv } from './config/env';
 import { httpLogger } from './config/logger';
 import { attachSentryErrorHandler, captureError, initSentry } from './config/sentry';
 import { requestIdMiddleware } from './infra/middleware/requestId';
+import { latencyTrackerMiddleware } from './infra/middleware/latencyTracker';
 import { authenticate, authorize } from './infra/middleware/auth';
 import {
   registerNotificationDispatcher,
@@ -56,9 +57,12 @@ import {
 } from './modules/disputes/disputes.routes';
 import { adminSupportRouter, supportRouter } from './modules/support/support.routes';
 import adminOpsRoutes from './modules/admin/adminOps.routes';
-import { adminPilotRouter, analyticsRouter, publicPilotRouter } from './modules/pilot/pilot.routes';
+import { adminPilotRouter, analyticsRouter, publicCorridorsRouter, publicPilotRouter } from './modules/pilot/pilot.routes';
 import { adminAnalyticsRouter } from './modules/analytics/adminAnalytics.routes';
 import { adminAiRouter, aiRouter, recommendationsRouter } from './modules/ai/ai.routes';
+import { adminScaleRouter } from './modules/scale/scale.routes';
+import { orderLogisticsRouter } from './modules/logistics/logistics.routes';
+import { adminB2bRouter, b2bRouter } from './modules/b2b/standingOrders.routes';
 import { pilotKpiService } from './modules/pilot/pilotKpi.service';
 import webhooksRoutes from './modules/webhooks/webhooks.routes';
 import {
@@ -86,6 +90,7 @@ export function createApp() {
   }
 
   app.use(requestIdMiddleware);
+  app.use(latencyTrackerMiddleware);
   app.use(httpLogger);
 
   app.use(
@@ -157,13 +162,16 @@ export function createApp() {
   app.use('/api/users', userRoutes);
   app.use('/api/users', userReviewsRouter);
   app.use('/api/legal', legalRouter);
+  app.use('/api/corridors', publicCorridorsRouter);
   app.use('/api/pilot', publicPilotRouter);
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/ai', aiRouter);
   app.use('/api/recommendations', recommendationsRouter);
+  app.use('/api/b2b', b2bRouter);
   app.use('/api/produce', produceRoutes);
   app.use('/api/requirements', requirementRoutes);
   app.use('/api/orders', handoverRoutes);
+  app.use('/api/orders', orderLogisticsRouter);
   app.use('/api/orders', chatRoutes);
   app.use('/api/orders', orderReviewsRouter);
   app.use('/api/orders', orderDisputesRouter);
@@ -190,6 +198,8 @@ export function createApp() {
   app.use('/api/admin/pilot', adminPilotRouter);
   app.use('/api/admin/analytics', adminAnalyticsRouter);
   app.use('/api/admin/ai', adminAiRouter);
+  app.use('/api/admin/scale', adminScaleRouter);
+  app.use('/api/admin/b2b', adminB2bRouter);
   app.use('/api/admin', adminSettlementsRouter);
   app.use('/api/admin', adminTrustRouter);
   app.use('/api/admin', adminOpsRoutes);

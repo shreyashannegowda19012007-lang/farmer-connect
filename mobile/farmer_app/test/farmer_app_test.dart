@@ -16,6 +16,7 @@ import 'package:farmer_app/features/onboarding/onboarding_repository.dart';
 import 'package:farmer_app/features/onboarding/onboarding_screen.dart';
 import 'package:farmer_app/features/orders/order_models.dart';
 import 'package:farmer_app/features/orders/orders_repository.dart';
+import 'package:farmer_app/features/orders/orders_screen.dart';
 import 'package:farmer_app/features/trust_ops/notifications_screen.dart';
 import 'package:farmer_app/features/trust_ops/order_chat_screen.dart';
 import 'package:farmer_app/features/trust_ops/support_screen.dart';
@@ -892,6 +893,95 @@ void main() {
       await tester.tap(find.byKey(const Key('dismiss_reco_rec-f1')));
       await tester.pumpAndSettle();
       expect(find.textContaining('NH275 Demand Alert: Tomato'), findsNothing);
+    });
+  });
+
+  group('Phase 8: B2B Standing Orders Summary & Partner Logistics Dispatch', () {
+    testWidgets('OrdersScreen renders B2B Standing Orders card and dispatches Mock logistics shipment', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'jwt'));
+      var dispatched = false;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/orders/mine') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'orders': [
+                  {
+                    'id': 'ord-b2b-p8',
+                    'fulfillmentMode': 'B2B_DELIVERY',
+                    'agreedQuantity': 120,
+                    'agreedPrice': 26.6,
+                    'status': 'CONFIRMED',
+                    'buyer': {'name': 'Metro Fresh B2B', 'location': 'Bengaluru'},
+                    'produce': {'crop': 'Onion', 'unit': 'KG'},
+                    'shipment': dispatched
+                        ? {
+                            'status': 'ASSIGNED',
+                            'provider': 'MOCK',
+                            'externalTrackingId': 'MOCK-TRK-B2BP8',
+                            'etaMinutes': 69,
+                          }
+                        : null,
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/b2b/standing-orders/mine') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'standingOrders': [
+                  {
+                    'id': 'so-1',
+                    'crop': 'Onion',
+                    'qualityGrade': 'Grade A',
+                    'quantityPerCycle': 120,
+                    'cadence': 'WEEKLY',
+                    'status': 'ACTIVE',
+                    'totalCyclesExecuted': 2,
+                    'buyer': {'name': 'Metro Fresh B2B'},
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/orders/ord-b2b-p8/shipment' && req.method == 'POST') {
+          dispatched = true;
+          return http.Response(jsonEncode({'success': true, 'data': {'shipment': {'id': 'shp-1'}}}), 201);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = OrdersRepository(apiClient: api);
+      final localeCtrl = AppLocaleController();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OrdersScreen(repository: repo, localeController: localeCtrl),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incoming B2B Standing Orders (1)'), findsOneWidget);
+      expect(find.textContaining('Metro Fresh B2B: 120.0 kg Onion'), findsOneWidget);
+      expect(find.byKey(const Key('dispatch_shipment_btn_ord-b2b-p8')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('dispatch_shipment_btn_ord-b2b-p8')));
+      await tester.pumpAndSettle();
+      expect(dispatched, isTrue);
+      expect(find.textContaining('Shipment: ASSIGNED · ETA 69m'), findsOneWidget);
     });
   });
 }

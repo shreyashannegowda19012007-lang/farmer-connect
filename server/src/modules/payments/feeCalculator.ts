@@ -15,6 +15,71 @@ export interface FeeBreakdown {
   gstOnCommissionBps: number;
 }
 
+export interface BulkPricingResult {
+  baseUnitPaise: number;
+  discountBps: number;
+  discountPerUnitPaise: number;
+  effectiveUnitPaise: number;
+  effectiveUnitPriceInr: number;
+  grossAmountPaise: number;
+  savingsPaise: number;
+}
+
+/**
+ * Resolves the highest qualifying volume discount tier (`[{ minQty, discountBps }]`)
+ * in exact integer paise per kg with zero IEEE-754 drift.
+ */
+export function resolveBulkDiscountPricing(params: {
+  baseUnitPriceInr: number;
+  quantity: number;
+  bulkDiscountTiers?: unknown;
+}): BulkPricingResult {
+  if (!Number.isFinite(params.baseUnitPriceInr) || params.baseUnitPriceInr <= 0) {
+    throw new Error('VALIDATION:baseUnitPriceInr must be positive');
+  }
+  if (!Number.isFinite(params.quantity) || params.quantity <= 0) {
+    throw new Error('VALIDATION:quantity must be positive');
+  }
+
+  const baseUnitPaise = Math.round(params.baseUnitPriceInr * 100);
+  let bestBps = 0;
+
+  if (Array.isArray(params.bulkDiscountTiers)) {
+    for (const tier of params.bulkDiscountTiers) {
+      if (!tier || typeof tier !== 'object') continue;
+      const minQty = Number((tier as any).minQty);
+      const bps = Number((tier as any).discountBps);
+      if (
+        Number.isFinite(minQty) &&
+        minQty > 0 &&
+        params.quantity >= minQty &&
+        Number.isInteger(bps) &&
+        bps > bestBps &&
+        bps <= 5000
+      ) {
+        bestBps = bps;
+      }
+    }
+  }
+
+  const discountPerUnitPaise = bestBps > 0 ? applyBpsHalfUp(baseUnitPaise, bestBps) : 0;
+  const effectiveUnitPaise = Math.max(100, baseUnitPaise - discountPerUnitPaise);
+  const effectiveUnitPriceInr = effectiveUnitPaise / 100;
+  const grossAmountPaise = calculateOrderGrossPaise(effectiveUnitPriceInr, params.quantity);
+  const baseGrossPaise = calculateOrderGrossPaise(params.baseUnitPriceInr, params.quantity);
+  const savingsPaise = Math.max(0, baseGrossPaise - grossAmountPaise);
+
+  return {
+    baseUnitPaise,
+    discountBps: bestBps,
+    discountPerUnitPaise,
+    effectiveUnitPaise,
+    effectiveUnitPriceInr,
+    grossAmountPaise,
+    savingsPaise,
+  };
+}
+
 /**
  * Converts a finite positive INR price/quantity total into exact integer paise.
  */

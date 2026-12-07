@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { Request } from 'express';
-import { AuditAction, PilotStage, Prisma, Role } from '@prisma/client';
-import { prisma } from '../../infra/prisma';
+import { AuditAction, MapsProviderType, PilotStage, Prisma, ProduceStatus, Role } from '@prisma/client';
+import { prisma, prismaRead } from '../../infra/prisma';
 import { ensureRedisConnected, getJson, getRedisClient, setJson } from '../../infra/redis';
 import { auditService } from '../audit/audit.service';
 
@@ -68,6 +68,11 @@ export class PilotConfigService {
         ? {
             code: corridor.code,
             name: corridor.name,
+            cityOrigin: corridor.cityOrigin,
+            cityDestination: corridor.cityDestination,
+            state: corridor.state,
+            highwayCode: corridor.highwayCode,
+            defaultMapsProvider: corridor.defaultMapsProvider,
             stage: corridor.stage,
             isActive: corridor.isActive,
             centerLat: corridor.centerLat,
@@ -80,8 +85,161 @@ export class PilotConfigService {
     };
   }
 
+  async listPublicCorridors() {
+    const [corridors, availableProduce] = await Promise.all([
+      prismaRead.pilotCorridor.findMany({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prismaRead.produce.findMany({
+        where: { status: ProduceStatus.AVAILABLE, quantity: { gt: 0 } },
+        select: { id: true, location: true, latitude: true, longitude: true, pickupLat: true, pickupLng: true },
+      }),
+    ]);
+
+    const haversineKm = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+      const toRad = (d: number) => (d * Math.PI) / 180;
+      const r = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
+    return corridors.map(c => {
+      const originNeedle = c.cityOrigin.toLowerCase();
+      const destNeedle = c.cityDestination.toLowerCase();
+      const activeProduceCount = availableProduce.filter(p => {
+        const lat = p.pickupLat ?? p.latitude;
+        const lng = p.pickupLng ?? p.longitude;
+        if (lat !== null && lng !== null) {
+          if (haversineKm(c.centerLat, c.centerLng, lat, lng) <= Math.max(c.corridorRadiusKm, 35)) {
+            return true;
+          }
+        }
+        const loc = p.location.toLowerCase();
+        return loc.includes(originNeedle) || loc.includes(destNeedle);
+      }).length;
+
+      return {
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        cityOrigin: c.cityOrigin,
+        cityDestination: c.cityDestination,
+        state: c.state,
+        highwayCode: c.highwayCode,
+        stage: c.stage,
+        defaultMapsProvider: c.defaultMapsProvider,
+        centerLat: c.centerLat,
+        centerLng: c.centerLng,
+        corridorRadiusKm: c.corridorRadiusKm,
+        activeProduceCount,
+        launchedAt: c.launchedAt,
+      };
+    });
+  }
+
+  async createCorridor(
+    adminId: string,
+    input: {
+      code: string;
+      name: string;
+      cityOrigin: string;
+      cityDestination: string;
+      state: string;
+      highwayCode?: string;
+      centerLat: number;
+      centerLng: number;
+      corridorRadiusKm?: number;
+      stage?: PilotStage;
+      defaultMapsProvider?: MapsProviderType;
+      payoutSlaHours?: number;
+    },
+    req?: Request
+  ) {
+    const cleanCode = String(input.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '_');
+    if (!/^[A-Z0-9_]{3,32}$/.test(cleanCode)) {
+      throw new Error('VALIDATION:code must be 3-32 uppercase letters, digits, or underscores');
+    }
+    if (!input.name?.trim() || !input.cityOrigin?.trim() || !input.cityDestination?.trim() || !input.state?.trim()) {
+      throw new Error('VALIDATION:name, cityOrigin, cityDestination, and state are required');
+    }
+    if (
+      !Number.isFinite(input.centerLat) ||
+      input.centerLat < -90 ||
+      input.centerLat > 90 ||
+      !Number.isFinite(input.centerLng) ||
+      input.centerLng < -180 ||
+      input.centerLng > 180
+    ) {
+      throw new Error('VALIDATION:Valid centerLat and centerLng are required');
+    }
+    const radius = input.corridorRadiusKm ?? 25;
+    if (!Number.isFinite(radius) || radius <= 0 || radius > 150) {
+      throw new Error('VALIDATION:corridorRadiusKm must be between 0 and 150');
+    }
+    const stage = input.stage ?? PilotStage.OPEN_CORRIDOR;
+    if (!Object.values(PilotStage).includes(stage)) {
+      throw new Error('VALIDATION:Invalid PilotStage');
+    }
+    const defaultMapsProvider = input.defaultMapsProvider ?? MapsProviderType.MOCK;
+    if (!Object.values(MapsProviderType).includes(defaultMapsProvider)) {
+      throw new Error('VALIDATION:Invalid MapsProviderType');
+    }
+
+    const duplicate = await prisma.pilotCorridor.findUnique({ where: { code: cleanCode } });
+    if (duplicate) {
+      throw new Error('CORRIDOR_ALREADY_EXISTS');
+    }
+
+    const created = await prisma.pilotCorridor.create({
+      data: {
+        code: cleanCode,
+        name: input.name.trim(),
+        cityOrigin: input.cityOrigin.trim(),
+        cityDestination: input.cityDestination.trim(),
+        state: input.state.trim(),
+        highwayCode: input.highwayCode?.trim() || null,
+        stage,
+        defaultMapsProvider,
+        centerLat: input.centerLat,
+        centerLng: input.centerLng,
+        corridorRadiusKm: radius,
+        payoutSlaHours: input.payoutSlaHours ?? 24,
+        isActive: true,
+        launchedAt: stage === PilotStage.OPEN_CORRIDOR ? new Date() : null,
+      },
+    });
+
+    await invalidatePilotCache(cleanCode);
+
+    await auditService.record({
+      actorId: adminId,
+      actorRole: Role.ADMIN,
+      action: AuditAction.CORRIDOR_CREATED,
+      entityType: 'PilotCorridor',
+      entityId: created.id,
+      metadata: {
+        code: created.code,
+        cityOrigin: created.cityOrigin,
+        cityDestination: created.cityDestination,
+        state: created.state,
+        stage: created.stage,
+      },
+      req,
+    });
+
+    return created;
+  }
+
   async listCorridors() {
-    return await prisma.pilotCorridor.findMany({
+    return await prismaRead.pilotCorridor.findMany({
       orderBy: { createdAt: 'asc' },
     });
   }

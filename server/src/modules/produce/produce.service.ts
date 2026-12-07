@@ -2,18 +2,20 @@ import { Request } from 'express';
 import {
   AuditAction,
   ListingTier,
+  Prisma,
   ProduceStatus,
   ProduceUnit,
   Role,
   VerificationStatus,
 } from '@prisma/client';
 import { ENV } from '../../config/env';
-import { prisma } from '../../infra/prisma';
+import { prisma, prismaRead } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
 import { analyticsService } from '../pilot/analytics.service';
+import { pilotConfigService } from '../pilot/pilotConfig.service';
 import { slotsService } from '../bookings/slots.service';
 import { geoService } from '../geo/geo.service';
-import { applyProduceFilters, ProduceFilters } from './produce.validators';
+import { applyProduceFilters, BulkDiscountTier, ProduceFilters, validateBulkDiscountTiers } from './produce.validators';
 import {
   isNonEmptyString,
   isPositiveFiniteNumber,
@@ -23,7 +25,7 @@ import {
 
 export class ProduceService {
   async listAvailable(filters: ProduceFilters) {
-    const rawProduce = await prisma.produce.findMany({
+    const rawProduce = await prismaRead.produce.findMany({
       where: { status: ProduceStatus.AVAILABLE, quantity: { gt: 0 } },
       orderBy: { createdAt: 'desc' },
       include: {
@@ -35,7 +37,32 @@ export class ProduceService {
         },
       },
     });
-    return applyProduceFilters(rawProduce, filters);
+    let filtered = applyProduceFilters(rawProduce, filters);
+    if (filters.corridorCode) {
+      const corridor = await pilotConfigService.getCorridorByCode(filters.corridorCode);
+      if (corridor) {
+        const originNeedle = String(corridor.cityOrigin || '').toLowerCase();
+        const destNeedle = String(corridor.cityDestination || '').toLowerCase();
+        const toRad = (d: number) => (d * Math.PI) / 180;
+        const maxDist = Math.max(Number(corridor.corridorRadiusKm || 25), 35);
+        filtered = filtered.filter(p => {
+          const lat = p.pickupLat ?? p.latitude;
+          const lng = p.pickupLng ?? p.longitude;
+          if (lat !== null && lng !== null) {
+            const dLat = toRad(lat - corridor.centerLat);
+            const dLng = toRad(lng - corridor.centerLng);
+            const a =
+              Math.sin(dLat / 2) ** 2 +
+              Math.cos(toRad(corridor.centerLat)) * Math.cos(toRad(lat)) * Math.sin(dLng / 2) ** 2;
+            const km = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            if (km <= maxDist) return true;
+          }
+          const loc = p.location.toLowerCase();
+          return (originNeedle && loc.includes(originNeedle)) || (destNeedle && loc.includes(destNeedle));
+        });
+      }
+    }
+    return filtered;
   }
 
   async listMine(userId: string, filters: ProduceFilters) {
@@ -80,6 +107,7 @@ export class ProduceService {
       location: string;
       qualityGrade: string;
       expectedPrice: number;
+      bulkDiscountTiers?: BulkDiscountTier[];
       latitude?: number;
       longitude?: number;
       farmId?: string;
@@ -159,6 +187,9 @@ export class ProduceService {
         pickupLng: input.pickupLng,
         qualityGrade: input.qualityGrade,
         expectedPrice: input.expectedPrice,
+        ...(input.bulkDiscountTiers !== undefined
+          ? { bulkDiscountTiers: input.bulkDiscountTiers as unknown as Prisma.InputJsonValue }
+          : {}),
         status: finalStatus,
       },
       include: {
@@ -341,6 +372,12 @@ export class ProduceService {
     if (expectedPrice !== undefined) {
       if (!isPositiveFiniteNumber(expectedPrice)) throw new Error('VALIDATION:Expected price must be a positive number');
       updateData.expectedPrice = Math.round(expectedPrice * 100) / 100;
+    }
+    if (body.bulkDiscountTiers !== undefined) {
+      const parsedTiers = validateBulkDiscountTiers(body.bulkDiscountTiers);
+      if (parsedTiers.error) throw new Error(`VALIDATION:${parsedTiers.error}`);
+      updateData.bulkDiscountTiers =
+        parsedTiers.tiers === null ? Prisma.JsonNull : (parsedTiers.tiers as unknown as Prisma.InputJsonValue);
     }
     if (latitude !== undefined || longitude !== undefined) {
       if (!isValidCoordinates(latitude, longitude)) {

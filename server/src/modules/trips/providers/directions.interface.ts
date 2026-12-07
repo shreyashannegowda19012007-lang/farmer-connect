@@ -1,3 +1,5 @@
+export type DirectionsProviderMode = 'mock' | 'google' | 'mapbox' | 'ola_maps' | 'osrm';
+
 export interface LatLng {
   lat: number;
   lng: number;
@@ -8,7 +10,7 @@ export interface DirectionsRoute {
   encodedPolyline: string;
   distanceMeters: number;
   durationSeconds: number;
-  provider: 'mock' | 'google';
+  provider: DirectionsProviderMode;
   cacheHit?: boolean;
   isSimulation: boolean;
 }
@@ -22,7 +24,8 @@ export interface DetourEstimate {
 }
 
 export interface DirectionsProvider {
-  readonly mode: 'mock' | 'google';
+  readonly mode: DirectionsProviderMode;
+  readonly costPerUncachedCallPaise: number;
   getRoute(origin: LatLng, destination: LatLng): Promise<DirectionsRoute>;
   estimateDetour(
     routeCoords: [number, number][],

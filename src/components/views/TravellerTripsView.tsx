@@ -6,6 +6,7 @@ import {
   CorridorProduceItem,
   CorridorRouteSummary,
   PickupSlot,
+  PublicCorridorItem,
   Trip,
   VehicleType,
 } from '../../types';
@@ -22,6 +23,8 @@ export function TravellerTripsView({
   onGoToCart: () => void;
 }) {
   const [trips, setTrips] = useState<Trip[]>([]);
+  const [corridors, setCorridors] = useState<PublicCorridorItem[]>([]);
+  const [selectedCorridorCode, setSelectedCorridorCode] = useState('BLR_MYS_NH275');
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [corridorProduce, setCorridorProduce] = useState<CorridorProduceItem[]>([]);
   const [routeSummary, setRouteSummary] = useState<CorridorRouteSummary | null>(null);
@@ -119,6 +122,12 @@ export function TravellerTripsView({
   );
 
   useEffect(() => {
+    apiFetch('/corridors')
+      .then(res => {
+        if (Array.isArray(res.data?.corridors)) setCorridors(res.data.corridors);
+      })
+      .catch(() => {});
+
     loadTrips().then(list => {
       const active = list.find(tr => tr.status !== 'CANCELLED') || list[0];
       if (active) {
@@ -126,6 +135,40 @@ export function TravellerTripsView({
       }
     });
   }, [loadTrips]); // run on mount
+
+  const applyCorridorPreset = (code: string) => {
+    setSelectedCorridorCode(code);
+    const knownCoords: Record<string, { oName: string; oLat: string; oLng: string; dName: string; dLat: string; dLng: string; rad: string }> = {
+      BLR_MYS_NH275: { oName: 'Bengaluru', oLat: '12.9716', oLng: '77.5946', dName: 'Mysuru', dLat: '12.2958', dLng: '76.6394', rad: '15' },
+      BLR_TMK_NH48: { oName: 'Bengaluru', oLat: '12.9716', oLng: '77.5946', dName: 'Tumakuru', dLat: '13.3379', dLng: '77.1173', rad: '30' },
+      PUN_MUM_EXP: { oName: 'Pune', oLat: '18.5204', oLng: '73.8567', dName: 'Mumbai', dLat: '19.0760', dLng: '72.8777', rad: '35' },
+    };
+    const preset = knownCoords[code];
+    if (preset) {
+      setOriginName(preset.oName);
+      setOriginLat(preset.oLat);
+      setOriginLng(preset.oLng);
+      setDestinationName(preset.dName);
+      setDestinationLat(preset.dLat);
+      setDestinationLng(preset.dLng);
+      setCorridorRadiusKm(preset.rad);
+      setSuccessMsg(`${code} corridor (${preset.oName} → ${preset.dName}) preset loaded.`);
+      setErrorMsg('');
+      return;
+    }
+    const found = corridors.find(c => c.code === code);
+    if (found) {
+      setOriginName(found.cityOrigin);
+      setDestinationName(found.cityDestination);
+      setOriginLat(String(found.centerLat + 0.12));
+      setOriginLng(String(found.centerLng + 0.12));
+      setDestinationLat(String(found.centerLat - 0.12));
+      setDestinationLng(String(found.centerLng - 0.12));
+      setCorridorRadiusKm(String(Math.min(50, found.corridorRadiusKm || 25)));
+      setSuccessMsg(`${code} corridor (${found.cityOrigin} → ${found.cityDestination}) preset loaded.`);
+      setErrorMsg('');
+    }
+  };
 
   const fillNh275Preset = () => {
     setOriginName('Bengaluru');
@@ -244,11 +287,33 @@ export function TravellerTripsView({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
             <div>
               <h3><Navigation size={18} style={{ verticalAlign: 'middle', marginRight: 6 }} />Plan Highway Trip</h3>
-              <p className="muted" style={{ margin: 0, fontSize: 12 }}>Define origin, destination, vehicle, and detour radius.</p>
+              <p className="muted" style={{ margin: 0, fontSize: 12 }}>Select an active highway corridor or define custom origin, destination, vehicle, and radius.</p>
             </div>
-            <button type="button" className="btn light" style={{ fontSize: 12, padding: '5px 10px' }} onClick={fillNh275Preset}>
-              Fill NH275 Preset
-            </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <select
+                id="trip-corridor-select"
+                aria-label="Highway Corridor Preset"
+                value={selectedCorridorCode}
+                onChange={e => applyCorridorPreset(e.target.value)}
+                style={{ fontSize: 12, padding: '5px 8px' }}
+              >
+                {corridors.length > 0 ? (
+                  corridors.map(c => (
+                    <option key={c.code} value={c.code}>
+                      {c.code}: {c.cityOrigin} → {c.cityDestination} ({c.activeProduceCount} lots)
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value="BLR_MYS_NH275">BLR_MYS_NH275: Bengaluru → Mysuru</option>
+                    <option value="BLR_TMK_NH48">BLR_TMK_NH48: Bengaluru → Tumakuru</option>
+                  </>
+                )}
+              </select>
+              <button type="button" className="btn light" style={{ fontSize: 12, padding: '5px 10px' }} onClick={fillNh275Preset}>
+                Fill NH275 Preset
+              </button>
+            </div>
           </div>
 
           <form onSubmit={handleCreateTrip}>

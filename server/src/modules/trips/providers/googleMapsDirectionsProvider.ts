@@ -36,12 +36,14 @@ function decodeGooglePolyline(encoded: string): [number, number][] {
 
 export class GoogleMapsDirectionsProvider implements DirectionsProvider {
   readonly mode = 'google' as const;
+  readonly costPerUncachedCallPaise = 42; // ~Rs 0.42 per Google Directions API call
   private readonly fallback = new MockCorridorDirectionsProvider();
 
   async getRoute(origin: LatLng, destination: LatLng): Promise<DirectionsRoute> {
     const apiKey = ENV.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY;
     if (!apiKey) {
-      throw new Error('GOOGLE_MAPS_API_KEY_MISSING');
+      const sim = await this.fallback.getRoute(origin, destination);
+      return { ...sim, provider: 'google', isSimulation: true };
     }
 
     const url =
@@ -49,7 +51,7 @@ export class GoogleMapsDirectionsProvider implements DirectionsProvider {
       `?origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}&key=${encodeURIComponent(apiKey)}`;
 
     try {
-      const resp = await fetch(url);
+      const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (!resp.ok) {
         throw new Error(`HTTP_${resp.status}`);
       }
@@ -73,7 +75,8 @@ export class GoogleMapsDirectionsProvider implements DirectionsProvider {
       };
     } catch (err: any) {
       logger.warn({ err: err?.message }, 'Google Directions API failed; falling back to mock corridor provider');
-      return this.fallback.getRoute(origin, destination);
+      const sim = await this.fallback.getRoute(origin, destination);
+      return { ...sim, provider: 'google', isSimulation: true };
     }
   }
 

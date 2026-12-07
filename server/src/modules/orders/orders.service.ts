@@ -17,7 +17,11 @@ import { analyticsService } from '../pilot/analytics.service';
 import { forecastingService } from '../ai/forecasting/forecasting.service';
 import { EscrowService } from '../escrow/escrow.service';
 import { handoverService } from '../handover/handover.service';
-import { calculateOrderGrossPaise, calculatePolicyCancellationSplit } from '../payments/feeCalculator';
+import {
+  calculateOrderGrossPaise,
+  calculatePolicyCancellationSplit,
+  resolveBulkDiscountPricing,
+} from '../payments/feeCalculator';
 import { normalizeCrop, normalizeGrade, roundQuantity } from '../../utils/validation';
 import { validateOrderTransition } from './orders.stateMachine';
 
@@ -38,10 +42,23 @@ export class OrdersService {
       include: {
         buyer: { select: { name: true, location: true } },
         supplier: { select: { name: true, location: true } },
-        produce: { select: { crop: true, unit: true, managedByFpoId: true, pickupPointName: true } },
+        produce: { select: { crop: true, unit: true, managedByFpoId: true, pickupPointName: true, bulkDiscountTiers: true } },
         pickupSlot: true,
         trip: { select: { id: true, originName: true, destinationName: true, departureTime: true } },
         handoverRecord: { select: { verifiedAt: true, verificationMethod: true, otpExpiresAt: true } },
+        shipment: {
+          select: {
+            id: true,
+            provider: true,
+            externalTrackingId: true,
+            awbNumber: true,
+            status: true,
+            currentLat: true,
+            currentLng: true,
+            etaMinutes: true,
+            lastPingAt: true,
+          },
+        },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -56,10 +73,23 @@ export class OrdersService {
       include: {
         buyer: { select: { name: true, location: true } },
         supplier: { select: { name: true, location: true } },
-        produce: { select: { crop: true, unit: true, managedByFpoId: true, pickupPointName: true } },
+        produce: { select: { crop: true, unit: true, managedByFpoId: true, pickupPointName: true, bulkDiscountTiers: true } },
         pickupSlot: true,
         trip: { select: { id: true, originName: true, destinationName: true, departureTime: true } },
         handoverRecord: { select: { verifiedAt: true, verificationMethod: true, otpExpiresAt: true } },
+        shipment: {
+          select: {
+            id: true,
+            provider: true,
+            externalTrackingId: true,
+            awbNumber: true,
+            status: true,
+            currentLat: true,
+            currentLng: true,
+            etaMinutes: true,
+            lastPingAt: true,
+          },
+        },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -75,6 +105,7 @@ export class OrdersService {
         pickupSlot: true,
         trip: true,
         handoverRecord: { select: { verifiedAt: true, verificationMethod: true, otpExpiresAt: true } },
+        shipment: { include: { pings: { orderBy: { recordedAt: 'asc' }, take: 20 } } },
         events: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -146,6 +177,12 @@ export class OrdersService {
         const newQuantity = roundQuantity(produce.quantity - orderQty);
         const newProduceStatus = newQuantity === 0 ? ProduceStatus.SOLD : ProduceStatus.AVAILABLE;
 
+        const bulkPricing = resolveBulkDiscountPricing({
+          baseUnitPriceInr: produce.expectedPrice,
+          quantity: orderQty,
+          bulkDiscountTiers: produce.bulkDiscountTiers,
+        });
+
         await tx.produce.update({
           where: { id: produceId },
           data: {
@@ -153,6 +190,11 @@ export class OrdersService {
             status: newProduceStatus,
           },
         });
+
+        const orderDesc =
+          bulkPricing.discountBps > 0
+            ? `Order placed by buyer (${(bulkPricing.discountBps / 100).toFixed(1)}% bulk tier discount applied: Rs ${bulkPricing.effectiveUnitPriceInr}/kg vs Rs ${produce.expectedPrice}/kg)`
+            : 'Order placed by buyer';
 
         return await tx.order.create({
           data: {
@@ -162,13 +204,13 @@ export class OrdersService {
             buyerId,
             supplierId: produce.supplierId,
             agreedQuantity: orderQty,
-            agreedPrice: produce.expectedPrice,
+            agreedPrice: bulkPricing.effectiveUnitPriceInr,
             status: OrderStatus.PENDING,
             events: {
               create: [
                 {
                   status: OrderStatus.PENDING,
-                  description: 'Order placed by buyer',
+                  description: orderDesc,
                   location: 'System',
                 },
               ],

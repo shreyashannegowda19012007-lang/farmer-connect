@@ -244,6 +244,45 @@ enum RecommendationType {
   REORDER_SUGGESTION
 }
 
+enum MapsProviderType {
+  MOCK
+  GOOGLE
+  MAPBOX
+  OLA_MAPS
+  OSRM
+}
+
+enum LogisticsProviderType {
+  MOCK
+  PORTER
+  DELHIVERY
+  SHADOWFAX
+}
+
+enum ShipmentStatus {
+  CREATED
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum StandingOrderCadence {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+}
+
+enum StandingOrderStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
 enum VerificationStatus {
   UNVERIFIED
   PENDING
@@ -340,6 +379,15 @@ enum AuditAction {
   FORECAST_GENERATED
   AI_EVALUATION_RUN
   WAREHOUSE_EXPORT_RUN
+  CORRIDOR_CREATED
+  MAPS_PROVIDER_SWITCHED
+  SHIPMENT_CREATED
+  SHIPMENT_WEBHOOK_PROCESSED
+  SHIPMENT_WEBHOOK_INVALID
+  STANDING_ORDER_CREATED
+  STANDING_ORDER_EXECUTED
+  STANDING_ORDER_CANCELLED
+  FINOPS_BUDGET_CHECKED
 }
 
 model User {
@@ -418,6 +466,8 @@ model User {
   qualityAssessments         QualityAssessment[]
   assistantConversations     AssistantConversation[]
   recommendations            UserRecommendation[]
+  standingOrdersAsBuyer      B2bStandingOrder[] @relation("StandingBuyer")
+  standingOrdersAsSupplier   B2bStandingOrder[] @relation("StandingSupplier")
   refreshTokens              RefreshToken[]
   auditLogs                  AuditLog[]
 }
@@ -574,6 +624,7 @@ model Produce {
   pickupGeo          Unsupported("geography(Point, 4326)")?
   qualityGrade       String
   expectedPrice      Float
+  bulkDiscountTiers  Json?
   status             ProduceStatus                         @default(AVAILABLE)
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
@@ -588,6 +639,7 @@ model Produce {
   orders             Order[]
   reviews            Review[]
   qualityAssessments QualityAssessment[]
+  standingOrders     B2bStandingOrder[]
 
   @@index([supplierId])
   @@index([farmId])
@@ -675,6 +727,7 @@ model Order {
   abuseReports      AbuseReport[]
   disputes          Dispute[]
   supportTickets    SupportTicket[]
+  shipment          LogisticsShipment?
 
   @@index([buyerId])
   @@index([supplierId])
@@ -1304,23 +1357,29 @@ model SupportMessage {
 }
 
 model PilotCorridor {
-  id                        String     @id @default(uuid())
-  code                      String     @unique
+  id                        String           @id @default(uuid())
+  code                      String           @unique
   name                      String
-  stage                     PilotStage @default(OPEN_CORRIDOR)
+  cityOrigin                String           @default("Bengaluru")
+  cityDestination           String           @default("Mysuru")
+  state                     String           @default("Karnataka")
+  highwayCode               String?
+  stage                     PilotStage       @default(OPEN_CORRIDOR)
+  defaultMapsProvider       MapsProviderType @default(MOCK)
   centerLat                 Float
   centerLng                 Float
-  corridorRadiusKm          Float      @default(15)
-  payoutSlaHours            Int        @default(24)
-  targetVerifiedFarmers     Int        @default(50)
-  targetMonthlyBookings     Int        @default(1000)
-  targetPickupCompletionBps Int        @default(8500)
-  targetPaymentSuccessBps   Int        @default(9500)
-  targetPayoutSlaBps        Int        @default(9800)
-  targetAppRating           Float      @default(4.0)
-  isActive                  Boolean    @default(true)
-  createdAt                 DateTime   @default(now())
-  updatedAt                 DateTime   @updatedAt
+  corridorRadiusKm          Float            @default(15)
+  payoutSlaHours            Int              @default(24)
+  targetVerifiedFarmers     Int              @default(50)
+  targetMonthlyBookings     Int              @default(1000)
+  targetPickupCompletionBps Int              @default(8500)
+  targetPaymentSuccessBps   Int              @default(9500)
+  targetPayoutSlaBps        Int              @default(9800)
+  targetAppRating           Float            @default(4.0)
+  isActive                  Boolean          @default(true)
+  launchedAt                DateTime?
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
 
   betaInvites BetaInviteCode[]
   snapshots   PilotDailyMetricSnapshot[]
@@ -1516,4 +1575,101 @@ model UserRecommendation {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, dismissedAt, expiresAt])
+}
+
+model MapsUsageLog {
+  id                 String           @id @default(uuid())
+  provider           MapsProviderType
+  operation          String           // ROUTE | DETOUR | GEOCODE
+  corridorCode       String?
+  cacheHit           Boolean
+  latencyMs          Int
+  estimatedCostPaise Int
+  createdAt          DateTime         @default(now())
+
+  @@index([provider, createdAt])
+  @@index([cacheHit, createdAt])
+}
+
+model LogisticsShipment {
+  id                String                                @id @default(uuid())
+  orderId           String                                @unique
+  provider          LogisticsProviderType                 @default(MOCK)
+  externalTrackingId String                               @unique
+  awbNumber         String?
+  driverName        String?
+  vehicleNumber     String?
+  maskedDriverPhone String?
+  status            ShipmentStatus                        @default(CREATED)
+  currentLat        Float?
+  currentLng        Float?
+  currentGeo        Unsupported("geography(Point, 4326)")?
+  etaMinutes        Int?
+  lastPingAt        DateTime?
+  deliveredAt       DateTime?
+  createdAt         DateTime                              @default(now())
+  updatedAt         DateTime                              @updatedAt
+
+  order Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  pings ShipmentTrackingPing[]
+
+  @@index([status, updatedAt])
+}
+
+model ShipmentTrackingPing {
+  id         String         @id @default(uuid())
+  shipmentId String
+  latitude   Float
+  longitude  Float
+  speedKmh   Float?
+  headingDeg Float?
+  status     ShipmentStatus
+  recordedAt DateTime       @default(now())
+
+  shipment LogisticsShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([shipmentId, recordedAt])
+}
+
+model LogisticsWebhookEvent {
+  id              String                @id @default(uuid())
+  provider        LogisticsProviderType
+  providerEventId String                @unique
+  eventType       String
+  payloadHash     String
+  payload         Json
+  status          WebhookStatus         @default(RECEIVED)
+  processedAt     DateTime?
+  errorMessage    String?
+  createdAt       DateTime              @default(now())
+
+  @@index([provider, createdAt])
+}
+
+model B2bStandingOrder {
+  id                  String               @id @default(uuid())
+  buyerId             String
+  supplierId          String
+  produceId           String?
+  crop                String
+  qualityGrade        String
+  quantityPerCycle    Float
+  maxPricePaisePerKg  Int
+  cadence             StandingOrderCadence
+  deliveryLocation    String
+  corridorCode        String?
+  status              StandingOrderStatus  @default(ACTIVE)
+  nextRunAt           DateTime
+  lastRunAt           DateTime?
+  totalCyclesExecuted Int                  @default(0)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  buyer    User     @relation("StandingBuyer", fields: [buyerId], references: [id])
+  supplier User     @relation("StandingSupplier", fields: [supplierId], references: [id])
+  produce  Produce? @relation(fields: [produceId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextRunAt])
+  @@index([buyerId, status])
+  @@index([supplierId, status])
 }

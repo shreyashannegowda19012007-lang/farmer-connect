@@ -94,7 +94,8 @@ resource "aws_ecs_task_definition" "api" {
       { name = "PORT", value = "3001" },
       { name = "TRUST_PROXY", value = "true" },
       { name = "CORS_ORIGINS", value = var.cors_origins },
-      { name = "REDIS_URL", value = "rediss://${var.redis_endpoint}:6379" }
+      { name = "REDIS_URL", value = "rediss://${var.redis_endpoint}:6379" },
+      { name = "DATABASE_READ_REPLICA_URL", value = var.db_read_replica_endpoint }
     ]
     logConfiguration = {
       logDriver = "awslogs"
@@ -131,18 +132,53 @@ resource "aws_ecs_service" "api" {
 }
 
 resource "aws_appautoscaling_target" "api" {
-  max_capacity       = 6
-  min_capacity       = 2
+  max_capacity       = var.api_max_capacity
+  min_capacity       = var.api_min_capacity
   resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.api.name}"
   scalable_dimension = "ecs:service:DesiredCount"
   service_namespace  = "ecs"
+}
+
+resource "aws_appautoscaling_policy" "api_cpu" {
+  name               = "${var.name_prefix}-api-cpu-target"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.api.resource_id
+  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.api.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 65.0
+    scale_in_cooldown  = 180
+    scale_out_cooldown = 60
+  }
+}
+
+resource "aws_appautoscaling_policy" "api_requests" {
+  name               = "${var.name_prefix}-api-alb-requests"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.api.resource_id
+  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.api.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ALBRequestCountPerTarget"
+      resource_label         = "${aws_lb.alb.arn_suffix}/${aws_lb_target_group.api.arn_suffix}"
+    }
+    target_value       = 1000.0
+    scale_in_cooldown  = 180
+    scale_out_cooldown = 60
+  }
 }
 
 resource "aws_ecs_service" "worker" {
   name            = "${var.name_prefix}-worker-svc"
   cluster         = aws_ecs_cluster.this.id
   task_definition = aws_ecs_task_definition.api.arn
-  desired_count   = 1
+  desired_count   = var.worker_min_capacity
   launch_type     = "FARGATE"
 
   network_configuration {
@@ -150,5 +186,30 @@ resource "aws_ecs_service" "worker" {
     security_groups = [var.ecs_sg_id]
   }
 
-  tags = var.tags
+  tags = merge(var.tags, { Module = "bullmq-workers" })
+}
+
+resource "aws_appautoscaling_target" "worker" {
+  max_capacity       = var.worker_max_capacity
+  min_capacity       = var.worker_min_capacity
+  resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.worker.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  service_namespace  = "ecs"
+}
+
+resource "aws_appautoscaling_policy" "worker_cpu" {
+  name               = "${var.name_prefix}-worker-cpu-target"
+  policy_type        = "TargetTrackingScaling"
+  resource_id        = aws_appautoscaling_target.worker.resource_id
+  scalable_dimension = aws_appautoscaling_target.worker.scalable_dimension
+  service_namespace  = aws_appautoscaling_target.worker.service_namespace
+
+  target_tracking_scaling_policy_configuration {
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    target_value       = 70.0
+    scale_in_cooldown  = 180
+    scale_out_cooldown = 60
+  }
 }
