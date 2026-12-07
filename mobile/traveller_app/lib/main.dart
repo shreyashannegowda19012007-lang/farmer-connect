@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'core/api_client.dart';
+import 'core/app_config.dart';
+import 'core/crash_reporter.dart';
 import 'core/theme.dart';
 import 'core/token_storage.dart';
 import 'features/auth/auth_models.dart';
@@ -15,17 +17,14 @@ import 'features/trips/trip_models.dart';
 import 'features/trips/trips_repository.dart';
 import 'features/trips/trips_screen.dart';
 import 'features/trust_ops/notifications_screen.dart';
+import 'features/trust_ops/privacy_account_screen.dart';
 import 'features/trust_ops/support_screen.dart';
 import 'features/trust_ops/trust_ops_repository.dart';
 import 'l10n/app_strings.dart';
 
-const String _defaultApiUrl = String.fromEnvironment(
-  'API_BASE_URL',
-  defaultValue: 'http://10.0.2.2:3001/api',
-);
-
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  CrashReporter.install();
   runApp(const TravellerConnectApp());
 }
 
@@ -35,7 +34,7 @@ class TravellerConnectApp extends StatefulWidget {
     this.apiClient,
     this.tokenStorage,
     this.localeController,
-    this.apiBaseUrl = _defaultApiUrl,
+    this.apiBaseUrl = AppConfig.apiBaseUrl,
   });
 
   final TravellerApiClient? apiClient;
@@ -180,6 +179,27 @@ class _TravellerConnectAppState extends State<TravellerConnectApp> {
                                     ),
                                   ),
                                   icon: const Icon(Icons.support_agent),
+                                ),
+                                IconButton(
+                                  key: const Key('privacy_nav_btn'),
+                                  tooltip: 'Privacy & Account Data',
+                                  onPressed: () => Navigator.of(appBarCtx).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => PrivacyAccountScreen(
+                                        apiClient: _api,
+                                        onAccountDeleted: () async {
+                                          await _storage.clearTokens();
+                                          if (!mounted) return;
+                                          setState(() {
+                                            _user = null;
+                                            _activeTrip = null;
+                                            _tabIndex = 0;
+                                          });
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.privacy_tip_outlined),
                                 ),
                               ],
                             ),

@@ -42,11 +42,28 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
-      select: { id: true, email: true, phone: true, role: true, isSuspended: true, suspendedReason: true },
+      select: {
+        id: true,
+        email: true,
+        phone: true,
+        role: true,
+        isSuspended: true,
+        suspendedReason: true,
+        deletedAt: true,
+        anonymizedAt: true,
+      },
     });
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Unauthorized: User not found' });
+    }
+
+    if (user.deletedAt || user.anonymizedAt) {
+      return res.status(401).json({
+        success: false,
+        code: 'ACCOUNT_DELETED',
+        message: 'Account has been deleted and anonymized.',
+      });
     }
 
     if (user.isSuspended) {

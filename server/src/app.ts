@@ -14,6 +14,7 @@ import { authenticate, authorize } from './infra/middleware/auth';
 import {
   registerNotificationDispatcher,
   registerPayoutExecutor,
+  registerPilotMetricsExecutor,
   registerReconciliationExecutor,
   registerReservationSweeper,
   triggerReconciliationJob,
@@ -21,6 +22,7 @@ import {
 
 import authRoutes from './modules/auth/auth.routes';
 import userRoutes from './modules/users/users.routes';
+import { legalRouter, userPrivacyRouter } from './modules/users/privacy.routes';
 import produceRoutes from './modules/produce/produce.routes';
 import requirementRoutes from './modules/requirements/requirements.routes';
 import orderRoutes from './modules/orders/orders.routes';
@@ -54,6 +56,8 @@ import {
 } from './modules/disputes/disputes.routes';
 import { adminSupportRouter, supportRouter } from './modules/support/support.routes';
 import adminOpsRoutes from './modules/admin/adminOps.routes';
+import { adminPilotRouter, analyticsRouter, publicPilotRouter } from './modules/pilot/pilot.routes';
+import { pilotKpiService } from './modules/pilot/pilotKpi.service';
 import webhooksRoutes from './modules/webhooks/webhooks.routes';
 import {
   adminSettlementsRouter,
@@ -73,6 +77,7 @@ export function createApp() {
   registerPayoutExecutor(payoutId => payoutService.executePayoutTransfer(payoutId));
   registerReconciliationExecutor(triggeredBy => reconciliationService.runDailyReconciliation(triggeredBy));
   registerNotificationDispatcher(data => notificationsService.dispatchNotification(data));
+  registerPilotMetricsExecutor(() => pilotKpiService.generateDailySnapshot('BLR_MYS_NH275'));
 
   if (ENV.TRUST_PROXY) {
     app.set('trust proxy', 1);
@@ -146,8 +151,12 @@ export function createApp() {
 
   // Domain routes
   app.use('/api/auth', authRoutes);
+  app.use('/api/users', userPrivacyRouter);
   app.use('/api/users', userRoutes);
   app.use('/api/users', userReviewsRouter);
+  app.use('/api/legal', legalRouter);
+  app.use('/api/pilot', publicPilotRouter);
+  app.use('/api/analytics', analyticsRouter);
   app.use('/api/produce', produceRoutes);
   app.use('/api/requirements', requirementRoutes);
   app.use('/api/orders', handoverRoutes);
@@ -174,6 +183,7 @@ export function createApp() {
   app.use('/api/payouts', payoutsRouter);
   app.use('/api/admin/disputes', adminDisputesRouter);
   app.use('/api/admin/support', adminSupportRouter);
+  app.use('/api/admin/pilot', adminPilotRouter);
   app.use('/api/admin', adminSettlementsRouter);
   app.use('/api/admin', adminTrustRouter);
   app.use('/api/admin', adminOpsRoutes);

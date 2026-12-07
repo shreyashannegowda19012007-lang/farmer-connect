@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:traveller_app/core/api_client.dart';
+import 'package:traveller_app/core/app_config.dart';
+import 'package:traveller_app/core/crash_reporter.dart';
 import 'package:traveller_app/core/token_storage.dart';
+import 'package:traveller_app/features/trust_ops/privacy_account_screen.dart';
 import 'package:traveller_app/features/bookings_handover/bookings_handover_screen.dart';
 import 'package:traveller_app/features/bookings_handover/bookings_repository.dart';
 import 'package:traveller_app/features/corridor_search/corridor_repository.dart';
@@ -574,6 +577,103 @@ void main() {
       await tester.tap(find.byKey(const Key('support_submit_btn')));
       await tester.pumpAndSettle();
       expect(find.textContaining('SUP-2026-00010 submitted'), findsOneWidget);
+    });
+  });
+
+  group('Phase 6: Store Readiness, CrashReporter & DPDP Privacy Controls', () {
+    test('AppConfig exposes env defaults & CrashReporter records breadcrumbs', () {
+      expect(AppConfig.consentVersion, 'dpdp-2026-v1');
+      expect(AppConfig.apiBaseUrl, isNotEmpty);
+
+      CrashReporter.recentCrashBreadcrumbs.clear();
+      var captured = false;
+      CrashReporter.install(onRecord: (src, err, _) {
+        if (src == 'flutter_error' && err.toString().contains('SyntheticTravellerCrash')) {
+          captured = true;
+        }
+      });
+      FlutterError.onError?.call(FlutterErrorDetails(exception: StateError('SyntheticTravellerCrash')));
+      expect(captured, isTrue);
+      expect(CrashReporter.recentCrashBreadcrumbs, isNotEmpty);
+    });
+
+    testWidgets('PrivacyAccountScreen exports JSON, displays 409 block, and deletes on DELETE', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt-t-p6', refreshToken: 'rt-t-p6'));
+      var deleteAttempt = 0;
+      var accountDeletedCallbackCalled = false;
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/legal/privacy-policy') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'version': 'dpdp-2026-v1',
+              'retentionPolicy': 'PII erased immediately; statutory GST records retained.',
+            },
+          });
+        }
+        if (opts.path == '/users/me/data-export') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'user': {'name': 'Asha Traveller', 'role': 'TRAVELLER'},
+            },
+          });
+        }
+        if (opts.path == '/users/me/delete-account' && opts.method == 'POST') {
+          deleteAttempt++;
+          if (deleteAttempt == 1) {
+            return jsonResponse({
+              'success': false,
+              'code': 'ACCOUNT_DELETION_BLOCKED',
+              'message': 'Complete active reservation before deleting account.',
+            }, 409);
+          }
+          return jsonResponse({'success': true, 'data': {'status': 'COMPLETED'}});
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PrivacyAccountScreen(
+            apiClient: api,
+            onAccountDeleted: () async {
+              accountDeletedCallbackCalled = true;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('DPDP Privacy Policy (dpdp-2026-v1)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('export_my_data_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Asha Traveller'), findsOneWidget);
+
+      // Attempt 1 -> 409 blocked
+      await tester.tap(find.byKey(const Key('delete_account_open_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('delete_confirm_input')), 'DELETE');
+      await tester.tap(find.byKey(const Key('confirm_delete_account_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Complete active reservation'), findsOneWidget);
+      expect(accountDeletedCallbackCalled, isFalse);
+
+      // Attempt 2 -> 200 completed & callback invoked
+      await tester.tap(find.byKey(const Key('delete_account_open_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('delete_confirm_input')), 'DELETE');
+      await tester.tap(find.byKey(const Key('confirm_delete_account_btn')));
+      await tester.pumpAndSettle();
+      expect(accountDeletedCallbackCalled, isTrue);
     });
   });
 }

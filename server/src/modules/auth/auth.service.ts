@@ -9,6 +9,8 @@ import { ENV } from '../../config/env';
 import { getCooldownTtl, incrementWithWindow, setCooldown } from '../../infra/redis';
 import { auditService } from '../audit/audit.service';
 import { geoService } from '../geo/geo.service';
+import { analyticsService } from '../pilot/analytics.service';
+import { pilotConfigService } from '../pilot/pilotConfig.service';
 import { createOtpProvider } from './providers/otpProvider';
 import { parseTtlToMs } from '../../utils/validation';
 
@@ -96,6 +98,8 @@ export class AuthService {
       phone: string | null;
       latitude?: number;
       longitude?: number;
+      inviteCode?: string;
+      consentVersion?: string;
     },
     req?: Request
   ) {
@@ -112,17 +116,28 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS);
-    const user = await prisma.user.create({
-      data: {
-        email: input.email,
-        passwordHash,
-        phone: input.phone,
-        name: input.name,
+    const { user, redeemedCode } = await prisma.$transaction(async tx => {
+      const { redeemedCode: usedCode } = await pilotConfigService.enforceAndRedeemInviteInTx(tx, {
+        inviteCode: input.inviteCode,
         role: input.role,
-        location: input.location,
-        latitude: input.latitude,
-        longitude: input.longitude,
-      },
+      });
+
+      const createdUser = await tx.user.create({
+        data: {
+          email: input.email,
+          passwordHash,
+          phone: input.phone,
+          name: input.name,
+          role: input.role,
+          location: input.location,
+          latitude: input.latitude,
+          longitude: input.longitude,
+          betaInviteCodeUsed: usedCode,
+          consentAcceptedAt: new Date(),
+          consentVersion: input.consentVersion || 'dpdp-2026-v1',
+        },
+      });
+      return { user: createdUser, redeemedCode: usedCode };
     });
 
     if (input.latitude !== undefined && input.longitude !== undefined) {
@@ -138,8 +153,29 @@ export class AuthService {
       action: AuditAction.USER_REGISTERED,
       entityType: 'User',
       entityId: user.id,
-      metadata: { method: 'EMAIL', role: user.role },
+      metadata: { method: 'EMAIL', role: user.role, betaInviteCodeUsed: redeemedCode },
       req,
+    });
+
+    if (redeemedCode) {
+      await auditService.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: AuditAction.BETA_INVITE_REDEEMED,
+        entityType: 'BetaInviteCode',
+        metadata: { code: redeemedCode, role: user.role },
+        req,
+      });
+    }
+
+    await analyticsService.trackEvent({
+      eventName: 'signup_completed',
+      userId: user.id,
+      role: user.role,
+      entityType: 'User',
+      entityId: user.id,
+      properties: { method: 'EMAIL', redeemedCode: redeemedCode || null },
+      requestId: (req as any)?.requestId,
     });
 
     return { token, refreshToken: rawRefreshToken, user: formatUserPayload(user) };
@@ -169,6 +205,10 @@ export class AuthService {
         req,
       });
       throw new Error('INVALID_CREDENTIALS');
+    }
+
+    if (user.deletedAt || user.anonymizedAt) {
+      throw new Error('ACCOUNT_DELETED');
     }
 
     if (user.isSuspended) {
@@ -247,7 +287,7 @@ export class AuthService {
   }
 
   async verifyOtp(
-    input: { phone: string; code: string; name?: string; role: Role },
+    input: { phone: string; code: string; name?: string; role: Role; inviteCode?: string; consentVersion?: string },
     req?: Request
   ) {
     const latestOtp = await prisma.otpCode.findFirst({
@@ -290,15 +330,33 @@ export class AuthService {
 
       let user = await tx.user.findUnique({ where: { phone: input.phone } });
       let isNewUser = false;
+      let redeemedCode: string | null = null;
+
+      if (user) {
+        if (user.deletedAt || user.anonymizedAt) {
+          throw new Error('ACCOUNT_DELETED');
+        }
+        if (user.isSuspended) {
+          throw new Error('ACCOUNT_SUSPENDED');
+        }
+      }
 
       if (!user) {
         isNewUser = true;
+        const inviteOutcome = await pilotConfigService.enforceAndRedeemInviteInTx(tx, {
+          inviteCode: input.inviteCode,
+          role: input.role,
+        });
+        redeemedCode = inviteOutcome.redeemedCode;
         user = await tx.user.create({
           data: {
             phone: input.phone,
             phoneVerified: true,
             name: input.name || `User ${input.phone.slice(-4)}`,
             role: input.role,
+            betaInviteCodeUsed: redeemedCode,
+            consentAcceptedAt: new Date(),
+            consentVersion: input.consentVersion || 'dpdp-2026-v1',
           },
         });
       } else if (!user.phoneVerified) {
@@ -308,7 +366,7 @@ export class AuthService {
         });
       }
 
-      return { user, isNewUser };
+      return { user, isNewUser, redeemedCode };
     });
 
     const token = signAccessToken(result.user.id);
@@ -323,6 +381,28 @@ export class AuthService {
       metadata: { phone: input.phone, isNewUser: result.isNewUser },
       req,
     });
+
+    if (result.isNewUser && result.redeemedCode) {
+      await auditService.record({
+        actorId: result.user.id,
+        actorRole: result.user.role,
+        action: AuditAction.BETA_INVITE_REDEEMED,
+        entityType: 'BetaInviteCode',
+        metadata: { code: result.redeemedCode, role: result.user.role },
+        req,
+      });
+    }
+    if (result.isNewUser) {
+      await analyticsService.trackEvent({
+        eventName: 'signup_completed',
+        userId: result.user.id,
+        role: result.user.role,
+        entityType: 'User',
+        entityId: result.user.id,
+        properties: { method: 'PHONE_OTP', redeemedCode: result.redeemedCode || null },
+        requestId: (req as any)?.requestId,
+      });
+    }
 
     return {
       token,
@@ -361,6 +441,10 @@ export class AuthService {
       });
 
       throw new Error('REFRESH_TOKEN_REUSED');
+    }
+
+    if (existing.user.deletedAt || existing.user.anonymizedAt) {
+      throw new Error('ACCOUNT_DELETED');
     }
 
     if (existing.user.isSuspended) {

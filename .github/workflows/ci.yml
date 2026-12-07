@@ -95,6 +95,16 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379
         run: npm test
 
+      - name: Run Phase 6 security gate and NH275 concurrency load suite
+        working-directory: server
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_test?schema=public
+          DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/farmer_connect_test?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
+        run: |
+          npm run security:check
+          npm run test:load
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 

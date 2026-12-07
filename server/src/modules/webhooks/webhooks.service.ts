@@ -14,6 +14,7 @@ import {
 import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { handoverService } from '../handover/handover.service';
 import { calculateFeeBreakdown } from '../payments/feeCalculator';
 import { getPaymentProvider } from '../payments/providers/paymentProviderFactory';
@@ -135,6 +136,17 @@ export class WebhooksService {
         },
         req,
       });
+
+      if (eventType === 'payment.captured' && outcome.handled) {
+        const paymentId = (outcome as { paymentId?: string }).paymentId;
+        void analyticsService.trackEvent({
+          eventName: 'payment_captured',
+          entityType: 'Payment',
+          entityId: paymentId || null,
+          properties: { providerEventId, mode: 'webhook' },
+          requestId: req?.id ? String(req.id) : null,
+        });
+      }
 
       return {
         received: true,

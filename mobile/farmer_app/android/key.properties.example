@@ -1,0 +1,4 @@
+storePassword=CHANGE_ME_UPLOAD_KEYSTORE_PASSWORD
+keyPassword=CHANGE_ME_UPLOAD_KEY_PASSWORD
+keyAlias=farmer-connect-upload
+storeFile=../../keystore/farmer-connect-upload.jks

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3, Box, Check, ClipboardList, FileText, Landmark, Leaf, LifeBuoy,
-  LineChart, LogOut, Menu, Navigation, ScanLine, ShieldAlert, ShoppingCart,
+  LineChart, Lock, LogOut, Menu, Navigation, Rocket, ScanLine, ShieldAlert, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck, UserCheck
 } from 'lucide-react';
 import { apiFetch, apiUpload, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
@@ -35,6 +35,8 @@ import { AdminSettlementsView } from './components/views/AdminSettlementsView';
 import { InvoicesAndPayoutsView } from './components/views/InvoicesAndPayoutsView';
 import { SupportView } from './components/views/SupportView';
 import { AdminOpsConsoleView } from './components/views/AdminOpsConsoleView';
+import { AdminPilotView } from './components/views/AdminPilotView';
+import { PrivacyAccountView } from './components/views/PrivacyAccountView';
 import { NotificationBell } from './components/NotificationBell';
 
 interface NavItem {
@@ -55,6 +57,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
+    { key: 'nav.privacyAccount', label: 'Account & Privacy', path: '/account/privacy' },
   ],
   FPO: [
     { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
@@ -68,6 +71,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
+    { key: 'nav.privacyAccount', label: 'Account & Privacy', path: '/account/privacy' },
   ],
   BUYER: [
     { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
@@ -77,6 +81,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
+    { key: 'nav.privacyAccount', label: 'Account & Privacy', path: '/account/privacy' },
   ],
   ADMIN: [
     { key: 'nav.dashboard', label: 'Dashboard', path: '/dashboard' },
@@ -87,6 +92,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.adminKyc', label: 'Farmer KYC Queue', path: '/admin/kyc' },
     { key: 'nav.adminOps', label: 'Operations Console', path: '/admin/ops' },
+    { key: 'nav.adminPilot', label: 'Pilot Launch Command', path: '/admin/pilot' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.adminForecast', label: 'Demand & Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
@@ -99,6 +105,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
+    { key: 'nav.privacyAccount', label: 'Account & Privacy', path: '/account/privacy' },
   ],
 };
 
@@ -115,6 +122,8 @@ const icons: Record<string, typeof Box> = {
   '/escrow': ShieldCheck,
   '/admin/settlements': Landmark,
   '/admin/ops': ShieldAlert,
+  '/admin/pilot': Rocket,
+  '/account/privacy': Lock,
   '/support': LifeBuoy,
   '/invoices': FileText,
   '/admin/kyc': ShieldCheck,
@@ -142,10 +151,12 @@ function DashboardShell({
   user,
   logout,
   onUserUpdated,
+  onAccountDeleted,
 }: {
   user: User;
   logout: () => void;
   onUserUpdated: (u: User) => void;
+  onAccountDeleted: () => void;
 }) {
   const role: Role = user.role;
   const navigate = useNavigate();
@@ -786,6 +797,22 @@ function DashboardShell({
             }
           />
           <Route
+            path="/admin/pilot"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <AdminPilotView />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/account/privacy"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'TRAVELLER']}>
+                <PrivacyAccountView onAccountDeleted={onAccountDeleted} />
+              </RoleRoute>
+            }
+          />
+          <Route
             path="/price"
             element={
               <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'ADMIN']}>
@@ -863,6 +890,16 @@ export default function App() {
       setAuthNotice('');
       setUser(null);
       navigate('/', { replace: true });
+    });
+  }, [navigate]);
+
+  const handleAccountDeleted = useCallback(() => {
+    clearToken();
+    clearRefreshToken();
+    React.startTransition(() => {
+      setAuthNotice('Your account has been permanently deleted and anonymized.');
+      setUser(null);
+      navigate('/login', { replace: true });
     });
   }, [navigate]);
 
@@ -953,7 +990,12 @@ export default function App() {
         path="/*"
         element={
           user ? (
-            <DashboardShell user={user} logout={handleLogout} onUserUpdated={setUser} />
+            <DashboardShell
+              user={user}
+              logout={handleLogout}
+              onUserUpdated={setUser}
+              onAccountDeleted={handleAccountDeleted}
+            />
           ) : (
             <Navigate to="/login" replace />
           )

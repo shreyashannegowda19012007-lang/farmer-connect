@@ -9,7 +9,9 @@
     "start": "node dist/index.js",
     "seed": "prisma db seed",
     "openapi:validate": "tsx scripts/validate-openapi.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:load": "tsx load-tests/pilot-load-test.ts",
+    "security:check": "tsx scripts/security-check.ts"
   },
   "keywords": [],
   "author": "",

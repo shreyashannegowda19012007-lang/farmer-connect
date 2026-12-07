@@ -13,6 +13,7 @@ import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { escrowService } from '../escrow/escrow.service';
 import { calculateOrderGrossPaise, calculatePolicyCancellationSplit } from '../payments/feeCalculator';
 import { isValidCoordinates, roundQuantity } from '../../utils/validation';
@@ -287,6 +288,16 @@ export class HandoverService {
       orderId,
       recipientId: order.buyerId,
       message: `Handover confirmed via ${method} for ${order.produce.crop}`,
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'handover_completed',
+      userId: actorId,
+      role: actorRole,
+      entityType: 'Order',
+      entityId: orderId,
+      properties: { method },
+      requestId: req?.id ? String(req.id) : null,
     });
 
     return updatedOrder;

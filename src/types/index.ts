@@ -786,3 +786,115 @@ export interface AbuseReportItem {
   review?: { id: string; rating: number; comment?: string | null; isHidden: boolean } | null;
   chatMessage?: { id: string; body: string; originalRedacted: boolean } | null;
 }
+
+export type PilotStage = 'CLOSED_BETA' | 'OPEN_CORRIDOR' | 'PAUSED';
+
+export interface PilotCorridorConfig {
+  id?: string;
+  code: string;
+  name: string;
+  stage: PilotStage;
+  isActive: boolean;
+  centerLat: number;
+  centerLng: number;
+  corridorRadiusKm: number;
+  payoutSlaHours?: number;
+  targetVerifiedFarmers?: number;
+  targetMonthlyBookings?: number;
+  targetPickupCompletionBps?: number;
+  targetPaymentSuccessBps?: number;
+  targetPayoutSlaBps?: number;
+  targetAppRating?: number;
+}
+
+export interface BetaInviteCodeItem {
+  id: string;
+  code: string;
+  allowedRole: Role | null;
+  maxUses: number;
+  usedCount: number;
+  isActive: boolean;
+  expiresAt?: string | null;
+  createdAt: string;
+  corridor?: { code: string; name: string };
+}
+
+export interface FeatureFlagItem {
+  id: string;
+  key: string;
+  description?: string | null;
+  enabled: boolean;
+  rolloutPercent: number;
+  updatedAt: string;
+}
+
+export interface PilotSnapshotItem {
+  id: string;
+  corridorId: string;
+  snapshotDate: string;
+  activeVerifiedFarmers: number;
+  bookingsCount30d: number;
+  pickupCompletedCount: number;
+  pickupEligibleCount: number;
+  pickupCompletionRateBps: number;
+  noShowCount: number;
+  noShowRateBps: number;
+  paymentSucceededCount: number;
+  paymentAttemptedCount: number;
+  paymentSuccessRateBps: number;
+  payoutOnTimeCount: number;
+  payoutTotalCount: number;
+  payoutSlaRateBps: number;
+  averageAppRating: number;
+  openSupportTickets: number;
+  openDisputes: number;
+  gmvPaise: number;
+  platformRevenuePaise: number;
+  refundedPaise: number;
+  allTargetsMet: boolean;
+}
+
+export interface PilotKpiDashboardData {
+  corridor: PilotCorridorConfig;
+  liveKpis: {
+    activeVerifiedFarmers: number;
+    bookingsCount30d: number;
+    pickupCompletedCount: number;
+    pickupEligibleCount: number;
+    pickupCompletionRateBps: number;
+    noShowCount: number;
+    noShowRateBps: number;
+    paymentSucceededCount: number;
+    paymentAttemptedCount: number;
+    paymentSuccessRateBps: number;
+    payoutOnTimeCount: number;
+    payoutTotalCount: number;
+    payoutSlaRateBps: number;
+    averageAppRating: number;
+    reviewCount: number;
+    openSupportTickets: number;
+    openDisputes: number;
+    allTargetsMet: boolean;
+    fourWeekExitCriteriaMet: boolean;
+  };
+  targets: {
+    activeVerifiedFarmers: { current: number; target: number; status: 'PASS' | 'BELOW_TARGET' };
+    bookings30d: { current: number; target: number; status: 'PASS' | 'BELOW_TARGET' };
+    pickupCompletion: { currentBps: number; targetBps: number; status: 'PASS' | 'BELOW_TARGET' };
+    paymentSuccess: { currentBps: number; targetBps: number; status: 'PASS' | 'BELOW_TARGET' };
+    payoutSla: { currentBps: number; targetBps: number; status: 'PASS' | 'BELOW_TARGET' };
+    appRating: { current: number; target: number; reviewCount: number; status: 'PASS' | 'BELOW_TARGET' };
+  };
+  unitEconomics: {
+    gmvPaise: number;
+    refundedPaise: number;
+    netGmvPaise: number;
+    averageBasketPaise: number;
+    platformCommissionPaise: number;
+    gstCollectedPaise: number;
+    estimatedGatewayFeePaise: number;
+    netContributionMarginPaise: number;
+  };
+  snapshots: PilotSnapshotItem[];
+}
+

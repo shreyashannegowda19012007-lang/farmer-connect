@@ -17,12 +17,31 @@ export function Auth({
   const [role, setRole] = useState<'FARMER' | 'BUYER' | 'FPO' | 'TRAVELLER'>('FARMER');
   const [registerAsTraveller, setRegisterAsTraveller] = useState(false);
   const [location, setLocation] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [consentAccepted, setConsentAccepted] = useState(true);
+  const [pilotStage, setPilotStage] = useState<'CLOSED_BETA' | 'OPEN_CORRIDOR' | 'PAUSED'>('OPEN_CORRIDOR');
+  const [closedBetaRequired, setClosedBetaRequired] = useState(false);
   const [phone, setPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [error, setError] = useState(initialNotice);
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch('/pilot/config?corridorCode=BLR_MYS_NH275')
+      .then(res => {
+        if (!active || !res?.data) return;
+        const stage = res.data.corridor?.stage;
+        if (stage) setPilotStage(stage);
+        setClosedBetaRequired(Boolean(res.data.closedBetaInviteRequired));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tab]);
 
   useEffect(() => {
     if (initialNotice) {
@@ -36,6 +55,7 @@ export function Auth({
     setPassword('');
     setName('');
     setLocation('');
+    setInviteCode('');
     setPhone('');
     setOtpCode('');
     setOtpSent(false);
@@ -86,6 +106,10 @@ export function Auth({
       setError('Password must be between 8 and 128 characters long.');
       return;
     }
+    if (!consentAccepted) {
+      setError('Please accept the DPDP Privacy Policy & Terms before creating an account.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiFetch('/auth/register', {
@@ -96,6 +120,8 @@ export function Auth({
           name: trimmedName,
           role: registerAsTraveller ? 'TRAVELLER' : role === 'TRAVELLER' ? 'BUYER' : role,
           location: location.trim() || undefined,
+          inviteCode: inviteCode.trim() || undefined,
+          consentVersion: 'dpdp-2026-v1',
         }
       });
       setToken(res.data.token);
@@ -147,6 +173,8 @@ export function Auth({
           phone: phone.trim(),
           code: otpCode.trim(),
           role,
+          inviteCode: inviteCode.trim() || undefined,
+          consentVersion: 'dpdp-2026-v1',
         }
       });
       setToken(res.data.token);
@@ -257,6 +285,16 @@ export function Auth({
           </form>
         ) : tab === 'register' ? (
           <form onSubmit={handleRegister} noValidate>
+            {pilotStage === 'PAUSED' && (
+              <div id="pilot-paused-banner" className="alert-box error" style={{ marginBottom: 12 }}>
+                NH275 Pilot onboarding is temporarily paused for maintenance.
+              </div>
+            )}
+            {pilotStage !== 'PAUSED' && closedBetaRequired && (
+              <div id="pilot-closed-beta-banner" className="alert-box success" style={{ marginBottom: 12 }}>
+                NH275 Closed Beta Active: A valid Beta Invite Code is required for new registrations.
+              </div>
+            )}
             <div className="formgrid">
               <div className="field" style={{ marginBottom: 12 }}>
                 <label htmlFor="auth-reg-name">Full Name</label>
@@ -318,7 +356,7 @@ export function Auth({
                 />
               </div>
             </div>
-            <div className="field" style={{ marginBottom: 16 }}>
+            <div className="field" style={{ marginBottom: 12 }}>
               <label htmlFor="auth-reg-password">Password (Minimum 8 chars)</label>
               <input
                 id="auth-reg-password"
@@ -331,6 +369,30 @@ export function Auth({
                 onChange={e => setPassword(e.target.value)}
               />
             </div>
+            <div className="field" style={{ marginBottom: 12 }}>
+              <label htmlFor="auth-reg-invite-code">
+                {closedBetaRequired ? 'Beta Invite Code (Required for Closed Beta)' : 'Beta Invite Code (Optional)'}
+              </label>
+              <input
+                id="auth-reg-invite-code"
+                type="text"
+                value={inviteCode}
+                placeholder="e.g. NH275-FARMER-BETA"
+                onChange={e => setInviteCode(e.target.value)}
+              />
+            </div>
+            <label
+              htmlFor="auth-reg-consent"
+              style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, fontSize: 12, cursor: 'pointer' }}
+            >
+              <input
+                id="auth-reg-consent"
+                type="checkbox"
+                checked={consentAccepted}
+                onChange={e => setConsentAccepted(e.target.checked)}
+              />
+              <span>I agree to Farmer Connect DPDP Privacy Policy &amp; Terms (dpdp-2026-v1)</span>
+            </label>
             <button type="submit" className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
               {loading ? 'Creating Account...' : 'Register'}
             </button>
@@ -352,7 +414,7 @@ export function Auth({
                     onChange={e => setPhone(e.target.value)}
                   />
                 </div>
-                <div className="field" style={{ marginBottom: 16 }}>
+                <div className="field" style={{ marginBottom: 12 }}>
                   <label htmlFor="auth-otp-role">Role (for new accounts)</label>
                   <select id="auth-otp-role" value={role} onChange={e => setRole(e.target.value as 'FARMER' | 'BUYER' | 'FPO' | 'TRAVELLER')}>
                     <option value="FARMER">Farmer</option>
@@ -360,6 +422,18 @@ export function Auth({
                     <option value="FPO">Farmer Producer Org (FPO)</option>
                     <option value="TRAVELLER">Highway Traveller (Route Pickup)</option>
                   </select>
+                </div>
+                <div className="field" style={{ marginBottom: 16 }}>
+                  <label htmlFor="auth-otp-invite-code">
+                    {closedBetaRequired ? 'Beta Invite Code (Required for New Accounts)' : 'Beta Invite Code (Optional)'}
+                  </label>
+                  <input
+                    id="auth-otp-invite-code"
+                    type="text"
+                    value={inviteCode}
+                    placeholder="e.g. NH275-TRAVELLER-BETA"
+                    onChange={e => setInviteCode(e.target.value)}
+                  />
                 </div>
                 <button type="submit" className="btn" style={{ width: '100%' }} disabled={loading}>
                   {loading ? 'Sending OTP...' : 'Send 6-Digit OTP'}

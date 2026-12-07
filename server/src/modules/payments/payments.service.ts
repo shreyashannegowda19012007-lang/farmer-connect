@@ -4,6 +4,7 @@ import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
 import { acquireLock, releaseLock } from '../../infra/redis';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { invoiceService } from '../settlements/invoice.service';
 import { calculateFeeBreakdown, calculateOrderGrossPaise } from './feeCalculator';
 import { getPaymentProvider } from './providers/paymentProviderFactory';
@@ -389,6 +390,18 @@ export class PaymentService {
       metadata: { orderId: result.updatedPayment.orderId, success, status: result.updatedPayment.status },
       req,
     });
+
+    if (success) {
+      void analyticsService.trackEvent({
+        eventName: 'payment_captured',
+        userId: result.updatedPayment.buyerId,
+        role: req?.user?.role || null,
+        entityType: 'Payment',
+        entityId: result.updatedPayment.id,
+        properties: { amountPaise: result.updatedPayment.amount, mode: 'simulation' },
+        requestId: req?.id ? String(req.id) : null,
+      });
+    }
 
     return result.updatedPayment;
   }

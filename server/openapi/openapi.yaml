@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.5.0
+  version: 1.6.0
   description: |
-    Farmer Connect supply-chain, highway route-pickup, payments/settlements, and Phase 5 communication, trust & operations API (Socket.IO Order Chat with PII masking, Masked Calling, Multi-Channel Notifications, Verified Reviews & Abuse Reporting, Disputes + Payout Holds, Support Ticketing, and Admin Ops v2).
+    Farmer Connect supply-chain, highway route-pickup, payments/settlements, trust/ops, and Phase 6 Pilot Launch Readiness API (Bengaluru–Mysuru NH275 Pilot KPIs, Unit Economics, Closed-Beta Invite Gating, Corridor Feature Flags, Funnel Analytics, and DPDP Privacy Export & Account Deletion).
     When `PAYMENT_PROVIDER=mock` or `RAZORPAY_MODE=test`, payments run in Simulation / Test Mode; live funds require explicit `PAYMENT_PROVIDER=razorpay` + `RAZORPAY_MODE=live` credentials.
 servers:
   - url: http://localhost:3001
@@ -1969,3 +1969,148 @@ paths:
         - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
       responses:
         '200': { description: Abuse report updated }
+  /api/pilot/config:
+    get:
+      summary: Get public pilot corridor enrollment stage and feature flags
+      tags: [Pilot]
+      parameters:
+        - { in: query, name: corridorCode, schema: { type: string, default: BLR_MYS_NH275 } }
+      responses:
+        '200': { description: Public corridor configuration and feature flags }
+  /api/analytics/events:
+    post:
+      summary: Track a client-side pilot funnel analytics event
+      tags: [Pilot, Analytics]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventName]
+              properties:
+                eventName: { type: string }
+                corridorCode: { type: string }
+                entityType: { type: string }
+                entityId: { type: string }
+                properties: { type: object }
+      responses:
+        '201': { description: Analytics event stored }
+  /api/admin/pilot/kpis:
+    get:
+      summary: Live NH275 Pilot KPIs, 6 launch targets, unit economics, and daily snapshots (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: corridorCode, schema: { type: string, default: BLR_MYS_NH275 } }
+      responses:
+        '200': { description: Live KPI metrics and snapshot history }
+  /api/admin/pilot/snapshots/run:
+    post:
+      summary: Compute and persist daily PilotDailyMetricSnapshot on demand (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Snapshot persisted }
+  /api/admin/pilot/corridors:
+    get:
+      summary: List configured pilot corridors (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Pilot corridor list }
+  /api/admin/pilot/corridors/{code}:
+    patch:
+      summary: Update pilot corridor enrollment stage (CLOSED_BETA | OPEN_CORRIDOR | PAUSED) and thresholds (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: code, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Corridor updated }
+  /api/admin/pilot/invites:
+    get:
+      summary: List beta invite codes for a corridor (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Invite codes list }
+    post:
+      summary: Create a new closed-beta invite code (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '201': { description: Invite code created }
+  /api/admin/pilot/invites/{id}:
+    patch:
+      summary: Activate or deactivate a beta invite code (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Invite updated }
+  /api/admin/pilot/flags:
+    get:
+      summary: List pilot feature flags (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Feature flags list }
+  /api/admin/pilot/flags/{key}:
+    patch:
+      summary: Toggle or adjust a feature flag with Redis cache invalidation (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: key, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Flag updated }
+  /api/admin/pilot/digest/export:
+    get:
+      summary: Export pilot daily snapshots and live ops digest in CSV or JSON format (ADMIN only)
+      tags: [Admin, Pilot]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: format, schema: { type: string, enum: [csv, json], default: csv } }
+        - { in: query, name: corridorCode, schema: { type: string, default: BLR_MYS_NH275 } }
+      responses:
+        '200': { description: Exported CSV or JSON digest }
+  /api/users/me/data-export:
+    get:
+      summary: Export authenticated user personal data under DPDP Act 2023
+      tags: [Users, Privacy]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: User JSON data export archive }
+  /api/users/me/delete-account:
+    post:
+      summary: Permanently erase PII and anonymize account after verifying zero unsettled orders/disputes/payouts
+      tags: [Users, Privacy]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmation]
+              properties:
+                confirmation: { type: string, example: DELETE }
+                reason: { type: string }
+      responses:
+        '200': { description: Account anonymized and credentials invalidated }
+        '409': { description: 'Blocked due to active order, dispute, or pending payout' }
+  /api/legal/privacy-policy:
+    get:
+      summary: Public DPDP Privacy Policy and simulation/sandbox disclosure metadata
+      tags: [Legal]
+      responses:
+        '200': { description: Privacy policy details }
+  /api/legal/terms:
+    get:
+      summary: Public terms and corridor cancellation/no-show schedule
+      tags: [Legal]
+      responses:
+        '200': { description: Terms of service details }

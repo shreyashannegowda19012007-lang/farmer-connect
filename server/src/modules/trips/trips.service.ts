@@ -2,6 +2,7 @@ import { Request } from 'express';
 import { AuditAction, Prisma, Role, TripStatus, VehicleType } from '@prisma/client';
 import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { geoService } from '../geo/geo.service';
 import { getCachedCorridorRoute } from './providers/directionsFactory';
 import { isNonEmptyString, isValidCoordinates } from '../../utils/validation';
@@ -151,6 +152,16 @@ export class TripsService {
         cacheHit: Boolean(route.cacheHit),
       },
       req,
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'trip_created',
+      userId: travellerId,
+      role: actorRole,
+      entityType: 'Trip',
+      entityId: trip.id,
+      properties: { corridorRadiusKm: trip.corridorRadiusKm },
+      requestId: req?.id ? String(req.id) : null,
     });
 
     return {

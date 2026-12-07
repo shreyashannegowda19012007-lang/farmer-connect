@@ -4,7 +4,7 @@ import { isNonEmptyString, isValidCoordinates, isValidEmail, normalizePhone } fr
 export const SELF_REGISTER_ROLES: Role[] = ['FARMER', 'FPO', 'BUYER', 'TRAVELLER'];
 
 export function validateRegisterBody(body: Record<string, unknown>) {
-  const { email, password, name, role, location, phone, latitude, longitude } = body;
+  const { email, password, name, role, location, phone, latitude, longitude, inviteCode, consentVersion } = body;
 
   if (!isValidEmail(email) || !isNonEmptyString(password) || !isNonEmptyString(name) || typeof role !== 'string') {
     return { error: 'Valid email, password, name, and role are required' };
@@ -44,6 +44,9 @@ export function validateRegisterBody(body: Record<string, unknown>) {
       phone: normalizedPhone,
       latitude: typeof latitude === 'number' ? latitude : undefined,
       longitude: typeof longitude === 'number' ? longitude : undefined,
+      inviteCode: typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode.trim() : undefined,
+      consentVersion:
+        typeof consentVersion === 'string' && consentVersion.trim() ? consentVersion.trim() : undefined,
     },
   };
 }
@@ -80,7 +83,7 @@ export function validateOtpRequestBody(body: Record<string, unknown>) {
 }
 
 export function validateOtpVerifyBody(body: Record<string, unknown>) {
-  const { phone, code, name, role } = body;
+  const { phone, code, name, role, inviteCode, consentVersion } = body;
   const normalized = normalizePhone(phone);
   if (!normalized) {
     return { error: 'Valid phone number is required' };
@@ -100,6 +103,9 @@ export function validateOtpVerifyBody(body: Record<string, unknown>) {
       code: code.trim(),
       name: typeof name === 'string' && name.trim() ? name.trim() : undefined,
       role: (role as Role | undefined) ?? 'FARMER',
+      inviteCode: typeof inviteCode === 'string' && inviteCode.trim() ? inviteCode.trim() : undefined,
+      consentVersion:
+        typeof consentVersion === 'string' && consentVersion.trim() ? consentVersion.trim() : undefined,
     },
   };
 }

@@ -10,6 +10,7 @@ import {
 import { prisma } from '../../infra/prisma';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { payoutService } from '../settlements/payout.service';
 import { refundService } from '../settlements/refund.service';
 
@@ -180,6 +181,16 @@ export class DisputesService {
         heldPayoutId: result.heldPayoutId,
       },
       req,
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'dispute_opened',
+      userId,
+      role,
+      entityType: 'Dispute',
+      entityId: result.dispute.id,
+      properties: { reason: result.dispute.reason, orderId },
+      requestId: req?.id ? String(req.id) : null,
     });
 
     if (result.heldPayoutId) {

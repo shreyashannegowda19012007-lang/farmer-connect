@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from '../../infra/middleware/auth';
 import { geoService } from './geo.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { isValidCoordinates } from '../../utils/validation';
 
 const router = Router();
@@ -98,6 +99,14 @@ router.post('/corridor-search', authenticate, async (req, res) => {
       crop: typeof crop === 'string' && crop.trim() ? crop.trim() : undefined,
       verifiedOnly: verifiedOnly === true || verifiedOnly === 'true',
       maxDetourMinutes: parsedMaxDetour,
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'corridor_searched',
+      userId: req.user?.id || null,
+      role: req.user?.role || null,
+      properties: { corridorRadiusKm: radius, matches: result.produce.length },
+      requestId: req.id ? String(req.id) : null,
     });
 
     return res.json({ success: true, data: result });

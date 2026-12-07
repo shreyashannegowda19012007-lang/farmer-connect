@@ -67,6 +67,25 @@ export class AuthController {
       if (error.message === 'PHONE_IN_USE') {
         return res.status(400).json({ success: false, message: 'Registration failed. Phone number is already in use.' });
       }
+      if (
+        ['INVITE_CODE_REQUIRED', 'INVALID_INVITE_CODE', 'INVITE_CODE_EXPIRED', 'INVITE_CODE_EXHAUSTED', 'INVITE_ROLE_MISMATCH', 'PILOT_PAUSED'].includes(
+          error.message
+        )
+      ) {
+        const msgMap: Record<string, string> = {
+          PILOT_PAUSED: 'Pilot onboarding is temporarily paused for maintenance.',
+          INVITE_CODE_REQUIRED: 'A valid NH275 closed-beta invite code is required to register right now.',
+          INVALID_INVITE_CODE: 'Invalid or deactivated beta invite code.',
+          INVITE_CODE_EXPIRED: 'This beta invite code has expired.',
+          INVITE_CODE_EXHAUSTED: 'This beta invite code has reached its maximum redemptions.',
+          INVITE_ROLE_MISMATCH: 'This beta invite code is restricted to a different account role.',
+        };
+        return res.status(403).json({
+          success: false,
+          code: error.message,
+          message: msgMap[error.message] || 'Registration restricted by closed-beta gate.',
+        });
+      }
       req.log?.error({ err: error }, 'Registration error');
       return res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -100,6 +119,13 @@ export class AuthController {
           success: false,
           code: 'ACCOUNT_SUSPENDED',
           message: 'Your account has been suspended. Please contact support.',
+        });
+      }
+      if (error.message === 'ACCOUNT_DELETED') {
+        return res.status(401).json({
+          success: false,
+          code: 'ACCOUNT_DELETED',
+          message: 'This account has been deleted and anonymized.',
         });
       }
       req.log?.error({ err: error }, 'Login error');
@@ -169,6 +195,24 @@ export class AuthController {
           message: 'Your account has been suspended. Please contact support.',
         });
       }
+      if (error.message === 'ACCOUNT_DELETED') {
+        return res.status(401).json({
+          success: false,
+          code: 'ACCOUNT_DELETED',
+          message: 'This account has been deleted and anonymized.',
+        });
+      }
+      if (
+        ['INVITE_CODE_REQUIRED', 'INVALID_INVITE_CODE', 'INVITE_CODE_EXPIRED', 'INVITE_CODE_EXHAUSTED', 'INVITE_ROLE_MISMATCH', 'PILOT_PAUSED'].includes(
+          error.message
+        )
+      ) {
+        return res.status(403).json({
+          success: false,
+          code: error.message,
+          message: 'A valid closed-beta invite code is required for new pilot accounts.',
+        });
+      }
       req.log?.error({ err: error }, 'OTP verify error');
       return res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -199,6 +243,13 @@ export class AuthController {
           success: false,
           code: 'ACCOUNT_SUSPENDED',
           message: 'Your account has been suspended. Please contact support.',
+        });
+      }
+      if (error.message === 'ACCOUNT_DELETED') {
+        return res.status(401).json({
+          success: false,
+          code: 'ACCOUNT_DELETED',
+          message: 'This account has been deleted and anonymized.',
         });
       }
       req.log?.error({ err: error }, 'Token refresh error');

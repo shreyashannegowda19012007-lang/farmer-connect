@@ -1077,6 +1077,117 @@ async function main() {
     });
   }
 
+  // Phase 6: Seed Bengaluru-Mysuru NH275 Pilot Corridor, Feature Flags, Beta Invites & 7-Day Snapshots
+  const nh275Corridor = await prisma.pilotCorridor.upsert({
+    where: { code: 'BLR_MYS_NH275' },
+    update: {},
+    create: {
+      code: 'BLR_MYS_NH275',
+      name: 'Bengaluru–Mysuru NH275 Pilot Corridor',
+      stage: 'OPEN_CORRIDOR',
+      centerLat: 12.6518,
+      centerLng: 77.2066,
+      corridorRadiusKm: 15,
+      payoutSlaHours: 24,
+      targetVerifiedFarmers: 50,
+      targetMonthlyBookings: 1000,
+      targetPickupCompletionBps: 8500,
+      targetPaymentSuccessBps: 9500,
+      targetPayoutSlaBps: 9800,
+      targetAppRating: 4.0,
+      isActive: true,
+    },
+  });
+
+  for (const invite of [
+    { code: 'NH275-FARMER-BETA', allowedRole: 'FARMER' as const, maxUses: 50 },
+    { code: 'NH275-TRAVELLER-BETA', allowedRole: 'TRAVELLER' as const, maxUses: 100 },
+  ]) {
+    await prisma.betaInviteCode.upsert({
+      where: { code: invite.code },
+      update: {},
+      create: {
+        corridorId: nh275Corridor.id,
+        code: invite.code,
+        allowedRole: invite.allowedRole,
+        maxUses: invite.maxUses,
+        createdById: admin.id,
+        isActive: true,
+      },
+    });
+  }
+
+  for (const flag of [
+    {
+      key: 'closed_beta_invite_required',
+      enabled: false,
+      description: 'Require a valid BetaInviteCode during registration and OTP onboarding',
+    },
+    {
+      key: 'enable_route_pickup',
+      enabled: true,
+      description: 'Enable Bengaluru-Mysuru NH275 highway route pickup search and reservations',
+    },
+    {
+      key: 'enable_masked_calling',
+      enabled: true,
+      description: 'Allow virtual number bridge calling inside active order chats',
+    },
+    {
+      key: 'enable_auto_payout_worker',
+      enabled: true,
+      description: 'Automatically schedule and transfer farmer payouts after handover confirmation',
+    },
+  ]) {
+    await prisma.featureFlag.upsert({
+      where: { key: flag.key },
+      update: {},
+      create: {
+        key: flag.key,
+        enabled: flag.enabled,
+        description: flag.description,
+        rolloutPercent: 100,
+        updatedById: admin.id,
+      },
+    });
+  }
+
+  const todayMidnightUtc = new Date();
+  todayMidnightUtc.setUTCHours(0, 0, 0, 0);
+  for (let daysAgo = 7; daysAgo >= 1; daysAgo--) {
+    const snapDate = new Date(todayMidnightUtc.getTime() - daysAgo * 86400_000);
+    await prisma.pilotDailyMetricSnapshot.upsert({
+      where: {
+        corridorId_snapshotDate: { corridorId: nh275Corridor.id, snapshotDate: snapDate },
+      },
+      update: {},
+      create: {
+        corridorId: nh275Corridor.id,
+        snapshotDate: snapDate,
+        activeVerifiedFarmers: 8 - Math.floor(daysAgo / 3),
+        bookingsCount30d: 18 + (7 - daysAgo) * 3,
+        pickupCompletedCount: 14 + (7 - daysAgo) * 2,
+        pickupEligibleCount: 16 + (7 - daysAgo) * 2,
+        pickupCompletionRateBps: 8800,
+        noShowCount: 1,
+        noShowRateBps: 500,
+        paymentSucceededCount: 16 + (7 - daysAgo) * 2,
+        paymentAttemptedCount: 17 + (7 - daysAgo) * 2,
+        paymentSuccessRateBps: 9412,
+        payoutOnTimeCount: 14 + (7 - daysAgo) * 2,
+        payoutTotalCount: 14 + (7 - daysAgo) * 2,
+        payoutSlaRateBps: 10000,
+        averageAppRating: 4.6,
+        openSupportTickets: 1,
+        openDisputes: 1,
+        gmvPaise: BigInt(1200000 + (7 - daysAgo) * 150000),
+        platformRevenuePaise: BigInt(60000 + (7 - daysAgo) * 7500),
+        refundedPaise: BigInt(0),
+        allTargetsMet: false,
+      },
+    });
+  }
+
   console.log('Seed completed successfully!');
 }
 

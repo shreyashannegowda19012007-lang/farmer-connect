@@ -214,6 +214,17 @@ enum AbuseReportStatus {
   DISMISSED
 }
 
+enum PilotStage {
+  CLOSED_BETA
+  OPEN_CORRIDOR
+  PAUSED
+}
+
+enum DeletionRequestStatus {
+  COMPLETED
+  BLOCKED_ACTIVE_OBLIGATIONS
+}
+
 enum VerificationStatus {
   UNVERIFIED
   PENDING
@@ -298,6 +309,13 @@ enum AuditAction {
   USER_REACTIVATED
   PAYOUT_HELD
   PAYOUT_APPROVED
+  PILOT_CONFIG_UPDATED
+  BETA_INVITE_CREATED
+  BETA_INVITE_REDEEMED
+  ACCOUNT_DELETION_COMPLETED
+  ACCOUNT_DELETION_BLOCKED
+  KPI_SNAPSHOT_GENERATED
+  SECURITY_AUDIT_RUN
 }
 
 model User {
@@ -318,6 +336,11 @@ model User {
   suspendedAt        DateTime?
   averageRating      Float                                 @default(0)
   ratingCount        Int                                   @default(0)
+  deletedAt          DateTime?
+  anonymizedAt       DateTime?
+  betaInviteCodeUsed String?
+  consentAcceptedAt  DateTime?
+  consentVersion     String?
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
 
@@ -365,6 +388,9 @@ model User {
   supportTickets             SupportTicket[]         @relation("SupportOwner")
   supportAssigned            SupportTicket[]         @relation("SupportAssignee")
   supportMessages            SupportMessage[]
+  betaInvitesCreated         BetaInviteCode[]        @relation("InviteCreator")
+  featureFlagsUpdated        FeatureFlag[]           @relation("FlagUpdater")
+  analyticsEvents            AnalyticsEvent[]
   refreshTokens              RefreshToken[]
   auditLogs                  AuditLog[]
 }
@@ -1247,4 +1273,110 @@ model SupportMessage {
   sender User          @relation(fields: [senderId], references: [id])
 
   @@index([ticketId, createdAt])
+}
+
+model PilotCorridor {
+  id                        String     @id @default(uuid())
+  code                      String     @unique
+  name                      String
+  stage                     PilotStage @default(OPEN_CORRIDOR)
+  centerLat                 Float
+  centerLng                 Float
+  corridorRadiusKm          Float      @default(15)
+  payoutSlaHours            Int        @default(24)
+  targetVerifiedFarmers     Int        @default(50)
+  targetMonthlyBookings     Int        @default(1000)
+  targetPickupCompletionBps Int        @default(8500)
+  targetPaymentSuccessBps   Int        @default(9500)
+  targetPayoutSlaBps        Int        @default(9800)
+  targetAppRating           Float      @default(4.0)
+  isActive                  Boolean    @default(true)
+  createdAt                 DateTime   @default(now())
+  updatedAt                 DateTime   @updatedAt
+
+  betaInvites BetaInviteCode[]
+  snapshots   PilotDailyMetricSnapshot[]
+}
+
+model BetaInviteCode {
+  id          String    @id @default(uuid())
+  corridorId  String
+  code        String    @unique
+  allowedRole Role?
+  maxUses     Int       @default(10)
+  usedCount   Int       @default(0)
+  expiresAt   DateTime?
+  isActive    Boolean   @default(true)
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  corridor  PilotCorridor @relation(fields: [corridorId], references: [id], onDelete: Cascade)
+  createdBy User?         @relation("InviteCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([corridorId, isActive])
+}
+
+model FeatureFlag {
+  id             String   @id @default(uuid())
+  key            String   @unique
+  enabled        Boolean  @default(false)
+  description    String
+  rolloutPercent Int      @default(100)
+  metadata       Json?
+  updatedById    String?
+  updatedAt      DateTime @updatedAt
+
+  updatedBy User? @relation("FlagUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+model PilotDailyMetricSnapshot {
+  id                      String   @id @default(uuid())
+  corridorId              String
+  snapshotDate            DateTime
+  activeVerifiedFarmers   Int
+  bookingsCount30d        Int
+  pickupCompletedCount    Int
+  pickupEligibleCount     Int
+  pickupCompletionRateBps Int
+  noShowCount             Int
+  noShowRateBps           Int
+  paymentSucceededCount   Int
+  paymentAttemptedCount   Int
+  paymentSuccessRateBps   Int
+  payoutOnTimeCount       Int
+  payoutTotalCount        Int
+  payoutSlaRateBps        Int
+  averageAppRating        Float
+  openSupportTickets      Int
+  openDisputes            Int
+  gmvPaise                BigInt
+  platformRevenuePaise    BigInt
+  refundedPaise           BigInt
+  allTargetsMet           Boolean  @default(false)
+  createdAt               DateTime @default(now())
+
+  corridor PilotCorridor @relation(fields: [corridorId], references: [id], onDelete: Cascade)
+
+  @@unique([corridorId, snapshotDate])
+  @@index([snapshotDate])
+}
+
+model AnalyticsEvent {
+  id           String   @id @default(uuid())
+  eventName    String
+  userId       String?
+  role         Role?
+  corridorCode String?
+  entityType   String?
+  entityId     String?
+  properties   Json?
+  requestId    String?
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([eventName, createdAt])
+  @@index([corridorCode, createdAt])
+  @@index([userId, createdAt])
 }

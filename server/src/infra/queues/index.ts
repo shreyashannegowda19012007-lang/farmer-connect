@@ -66,17 +66,20 @@ let payoutsQueue: Queue<Record<string, unknown>> | null = null;
 let reconciliationQueue: Queue<Record<string, unknown>, ReconciliationReport> | null = null;
 let aiJobsQueue: Queue<Record<string, unknown>> | null = null;
 let reservationsQueue: Queue<ReservationSweepJobData> | null = null;
+let pilotMetricsQueue: Queue<Record<string, unknown>> | null = null;
 let reconciliationEvents: QueueEvents | null = null;
 
 export type ReservationSweeperHandler = () => Promise<{ expiredReservations: number; expiredOrders: number }>;
 export type PayoutExecutorHandler = (payoutId: string) => Promise<unknown>;
 export type ReconciliationExecutorHandler = (triggeredBy: string) => Promise<ReconciliationReport>;
 export type NotificationDispatcherHandler = (data: NotificationJobData) => Promise<unknown>;
+export type PilotMetricsExecutorHandler = () => Promise<unknown>;
 
 let reservationSweeperHandler: ReservationSweeperHandler | null = null;
 let payoutExecutorHandler: PayoutExecutorHandler | null = null;
 let reconciliationExecutorHandler: ReconciliationExecutorHandler | null = null;
 let notificationDispatcherHandler: NotificationDispatcherHandler | null = null;
+let pilotMetricsExecutorHandler: PilotMetricsExecutorHandler | null = null;
 
 export function registerReservationSweeper(handler: ReservationSweeperHandler) {
   reservationSweeperHandler = handler;
@@ -92,6 +95,10 @@ export function registerReconciliationExecutor(handler: ReconciliationExecutorHa
 
 export function registerNotificationDispatcher(handler: NotificationDispatcherHandler) {
   notificationDispatcherHandler = handler;
+}
+
+export function registerPilotMetricsExecutor(handler: PilotMetricsExecutorHandler) {
+  pilotMetricsExecutorHandler = handler;
 }
 
 const activeWorkers: Worker[] = [];
@@ -122,7 +129,17 @@ function getOrCreateQueues() {
   if (!reservationsQueue) {
     reservationsQueue = new Queue<ReservationSweepJobData>('reservations', { connection: queueConnection });
   }
-  return { notificationsQueue, payoutsQueue, reconciliationQueue, aiJobsQueue, reservationsQueue };
+  if (!pilotMetricsQueue) {
+    pilotMetricsQueue = new Queue<Record<string, unknown>>('pilot-metrics', { connection: queueConnection });
+  }
+  return {
+    notificationsQueue,
+    payoutsQueue,
+    reconciliationQueue,
+    aiJobsQueue,
+    reservationsQueue,
+    pilotMetricsQueue,
+  };
 }
 
 export function startWorkers(): void {
@@ -200,7 +217,36 @@ export function startWorkers(): void {
     { connection: queueConnection }
   );
 
-  for (const w of [notifWorker, payoutWorker, reconciliationWorker, aiWorker, reservationWorker]) {
+  const pilotMetricsWorker = new Worker(
+    'pilot-metrics',
+    async () => {
+      if (pilotMetricsExecutorHandler) {
+        return await pilotMetricsExecutorHandler();
+      }
+      const { pilotKpiService } = await import('../../modules/pilot/pilotKpi.service');
+      return await pilotKpiService.generateDailySnapshot('BLR_MYS_NH275');
+    },
+    { connection: queueConnection }
+  );
+
+  getOrCreateQueues()
+    .pilotMetricsQueue.upsertJobScheduler(
+      'daily-pilot-kpi-snapshot',
+      { pattern: '30 2 * * *', tz: 'Asia/Kolkata' },
+      { name: 'daily-pilot-kpi-snapshot', data: { corridorCode: 'BLR_MYS_NH275' } }
+    )
+    .catch(err => {
+      logger.warn({ err: err?.message }, 'Failed to register repeatable pilot metrics cron');
+    });
+
+  for (const w of [
+    notifWorker,
+    payoutWorker,
+    reconciliationWorker,
+    aiWorker,
+    reservationWorker,
+    pilotMetricsWorker,
+  ]) {
     w.on('error', err => {
       logger.warn({ err: err.message }, 'BullMQ worker error');
     });
@@ -311,7 +357,14 @@ export async function closeQueues(): Promise<void> {
     reconciliationEvents = null;
   }
 
-  for (const q of [notificationsQueue, payoutsQueue, reconciliationQueue, aiJobsQueue, reservationsQueue]) {
+  for (const q of [
+    notificationsQueue,
+    payoutsQueue,
+    reconciliationQueue,
+    aiJobsQueue,
+    reservationsQueue,
+    pilotMetricsQueue,
+  ]) {
     if (q) {
       await q.close().catch(() => {});
     }
@@ -321,4 +374,5 @@ export async function closeQueues(): Promise<void> {
   reconciliationQueue = null;
   aiJobsQueue = null;
   reservationsQueue = null;
+  pilotMetricsQueue = null;
 }

@@ -4,6 +4,7 @@ import { prisma } from '../../infra/prisma';
 import { enqueueNotification } from '../../infra/queues';
 import { getStorageProvider } from '../../infra/storage/storageFactory';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 
 export class AdminKycService {
   async listQueue(params: { status?: VerificationStatus; page: number; limit: number }) {
@@ -173,6 +174,16 @@ export class AdminKycService {
       type: 'KYC_APPROVED',
       recipientId: farmerId,
       message: 'Your Farmer Connect KYC verification has been approved.',
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'kyc_approved',
+      userId: farmerId,
+      role: farmer.role,
+      entityType: 'User',
+      entityId: farmerId,
+      properties: { approvedByAdminId: adminId },
+      requestId: req?.id ? String(req.id) : null,
     });
 
     return { farmerId, verificationStatus: VerificationStatus.VERIFIED };

@@ -18,6 +18,7 @@ import {
   scheduleReservationExpiry,
 } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { escrowService } from '../escrow/escrow.service';
 import { isPositiveFiniteNumber, isValidUUID, roundQuantity } from '../../utils/validation';
 
@@ -33,7 +34,7 @@ async function acquireSortedProduceLocks(produceIds: string[]): Promise<Array<{ 
   const acquired: Array<{ key: string; token: string }> = [];
   for (const id of uniqueSorted) {
     const key = `produce-stock:${id}`;
-    const token = await acquireLockWithWait(key, 8000, 2000);
+    const token = await acquireLockWithWait(key, 8000, 4500);
     if (!token) {
       for (const prev of acquired) {
         await releaseLock(prev.key, prev.token);
@@ -360,6 +361,14 @@ export class BookingsService {
         });
       }
 
+      void analyticsService.trackEvent({
+        eventName: 'cart_reserved',
+        userId: travellerId,
+        role: actorRole,
+        properties: { count: reservations.length },
+        requestId: req?.id ? String(req.id) : null,
+      });
+
       return { reservations, expiresAt };
     } finally {
       await releaseSortedProduceLocks(locks);
@@ -598,6 +607,16 @@ export class BookingsService {
           message: `New route-pickup booking reserved for ${ord.agreedQuantity} of ${ord.produce.crop}`,
         });
       }
+
+      void analyticsService.trackEvent({
+        eventName: 'booking_checked_out',
+        userId: travellerId,
+        role: actorRole,
+        entityType: 'BookingGroup',
+        entityId: result.bookingGroup.id,
+        properties: { orderCount: result.orders.length, totalAmountPaise: result.bookingGroup.totalAmountPaise },
+        requestId: req?.id ? String(req.id) : null,
+      });
 
       return result;
     } finally {

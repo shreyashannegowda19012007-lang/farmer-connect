@@ -69,10 +69,13 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
       }
       const user = await prisma.user.findUnique({
         where: { id: resolvedUserId },
-        select: { id: true, role: true, name: true, isSuspended: true },
+        select: { id: true, role: true, name: true, isSuspended: true, deletedAt: true, anonymizedAt: true },
       });
       if (!user) {
         return next(new Error('UNAUTHORIZED'));
+      }
+      if (user.deletedAt || user.anonymizedAt) {
+        return next(new Error('ACCOUNT_DELETED'));
       }
       if (user.isSuspended) {
         return next(new Error('ACCOUNT_SUSPENDED'));

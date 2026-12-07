@@ -3,6 +3,7 @@ import { AuditAction, KycDocumentType, Role, VerificationStatus } from '@prisma/
 import { prisma } from '../../infra/prisma';
 import { enqueueNotification } from '../../infra/queues';
 import { auditService } from '../audit/audit.service';
+import { analyticsService } from '../pilot/analytics.service';
 import { geoService } from '../geo/geo.service';
 import { mediaService } from '../media/media.service';
 import { getKycProvider } from './providers/kycFactory';
@@ -390,6 +391,16 @@ export class FarmersService {
       type: 'KYC_SUBMITTED',
       recipientId: userId,
       message: `Farmer KYC submitted (${providerResult.providerMode}) and queued for Admin review.`,
+    });
+
+    void analyticsService.trackEvent({
+      eventName: 'kyc_submitted',
+      userId,
+      role,
+      entityType: 'FarmerProfile',
+      entityId: user.farmerProfile.id,
+      properties: { providerMode: providerResult.providerMode },
+      requestId: req?.id ? String(req.id) : null,
     });
 
     return {
