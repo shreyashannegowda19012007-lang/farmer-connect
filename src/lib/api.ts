@@ -139,7 +139,11 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
     data = null;
   }
 
-  if (response.status === 401 && token && !isAuthAttempt) {
+  if (
+    (response.status === 401 || (response.status === 403 && data?.code === 'ACCOUNT_SUSPENDED')) &&
+    token &&
+    !isAuthAttempt
+  ) {
     clearToken();
     clearRefreshToken();
     unauthorizedHandler?.();

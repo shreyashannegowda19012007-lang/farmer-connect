@@ -171,6 +171,19 @@ export class AuthService {
       throw new Error('INVALID_CREDENTIALS');
     }
 
+    if (user.isSuspended) {
+      await auditService.record({
+        actorId: user.id,
+        actorRole: user.role,
+        action: AuditAction.USER_LOGIN_FAILED,
+        entityType: 'User',
+        entityId: user.id,
+        metadata: { email, reason: 'ACCOUNT_SUSPENDED' },
+        req,
+      });
+      throw new Error('ACCOUNT_SUSPENDED');
+    }
+
     const token = signAccessToken(user.id);
     const { rawRefreshToken } = await this.issueRefreshToken(user.id, req);
 
@@ -348,6 +361,10 @@ export class AuthService {
       });
 
       throw new Error('REFRESH_TOKEN_REUSED');
+    }
+
+    if (existing.user.isSuspended) {
+      throw new Error('ACCOUNT_SUSPENDED');
     }
 
     const newRawRefreshToken = crypto.randomBytes(64).toString('hex');

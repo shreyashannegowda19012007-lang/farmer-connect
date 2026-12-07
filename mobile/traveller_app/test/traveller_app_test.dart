@@ -9,6 +9,10 @@ import 'package:traveller_app/core/token_storage.dart';
 import 'package:traveller_app/features/bookings_handover/bookings_handover_screen.dart';
 import 'package:traveller_app/features/bookings_handover/bookings_repository.dart';
 import 'package:traveller_app/features/corridor_search/corridor_repository.dart';
+import 'package:traveller_app/features/trust_ops/notifications_screen.dart';
+import 'package:traveller_app/features/trust_ops/order_chat_screen.dart';
+import 'package:traveller_app/features/trust_ops/support_screen.dart';
+import 'package:traveller_app/features/trust_ops/trust_ops_repository.dart';
 import 'package:traveller_app/l10n/app_strings.dart';
 import 'package:traveller_app/main.dart';
 
@@ -434,6 +438,142 @@ void main() {
       expect(find.text('SIMULATED'), findsOneWidget);
       expect(find.textContaining('Refund PROCESSED: ₹900.00 (TRAVELLER_LATE_CANCEL) · Fee ₹100.00'), findsOneWidget);
       expect(find.text('FC-2026-27-000009'), findsOneWidget);
+    });
+  });
+
+  group('Phase 5: Order Chat, Notifications & Disputes', () {
+    testWidgets('OrderChatScreen hides PII, triggers masked call, and SupportScreen submits ticket', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt-traveller'));
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/orders/ord-t5/chat') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'room': {'status': 'ACTIVE'},
+              'messages': [],
+            },
+          });
+        }
+        if (opts.path == '/orders/ord-t5/chat/messages') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'redacted': true,
+              'message': {
+                'id': 'tm-1',
+                'senderId': 'trav-1',
+                'body': 'Reach me at [contact hidden for privacy]',
+                'originalRedacted': true,
+                'createdAt': '2026-12-07T11:00:00Z',
+                'sender': {'name': 'Demo Traveller', 'role': 'TRAVELLER'},
+              },
+            },
+          }, 201);
+        }
+        if (opts.path == '/orders/ord-t5/masked-call') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'call': {
+                'sessionId': 'c-t1',
+                'virtualNumber': '+91-80-4092-5678',
+                'provider': 'mock',
+                'disclaimer': 'Numbers remain masked.',
+              },
+            },
+          }, 201);
+        }
+        if (opts.path == '/notifications/mine') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'unreadCount': 1,
+              'notifications': [
+                {
+                  'id': 'tn-1',
+                  'title': 'Produce Ready for Pickup',
+                  'body': 'Crates ready at Channapatna layby',
+                  'channel': 'IN_APP',
+                  'status': 'DELIVERED',
+                  'readAt': null,
+                }
+              ],
+            },
+          });
+        }
+        if (opts.path == '/notifications/preferences') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'preferences': {
+                'pushEnabled': true,
+                'smsEnabled': true,
+                'whatsappEnabled': true,
+                'emailEnabled': true,
+              },
+            },
+          });
+        }
+        if (opts.path == '/disputes/mine') {
+          return jsonResponse({'success': true, 'data': {'disputes': []}});
+        }
+        if (opts.path == '/support/tickets/mine') {
+          return jsonResponse({'success': true, 'data': {'tickets': []}});
+        }
+        if (opts.path == '/support/tickets' && opts.method == 'POST') {
+          return jsonResponse({
+            'success': true,
+            'data': {
+              'ticket': {
+                'id': 'tt-1',
+                'ticketCode': 'SUP-2026-00010',
+                'subject': 'Layby gate locked',
+                'category': 'ORDER_ISSUE',
+                'priority': 'MEDIUM',
+                'status': 'OPEN',
+              },
+            },
+          }, 201);
+        }
+        return jsonResponse({}, 404);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+      final repo = TravellerTrustOpsRepository(apiClient: api);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OrderChatScreen(orderId: 'ord-t5', cropName: 'Mango', repository: repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('chat_message_input')), 'Call 9988776655');
+      await tester.tap(find.byKey(const Key('chat_send_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('[contact hidden for privacy]'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('masked_call_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('+91-80-4092-5678'), findsOneWidget);
+
+      await tester.pumpWidget(MaterialApp(home: NotificationsScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      expect(find.text('Produce Ready for Pickup'), findsOneWidget);
+
+      await tester.pumpWidget(MaterialApp(home: SupportScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('support_subject_input')), 'Layby gate locked');
+      await tester.enterText(find.byKey(const Key('support_body_input')), 'Reached stall 2, gate closed.');
+      await tester.tap(find.byKey(const Key('support_submit_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('SUP-2026-00010 submitted'), findsOneWidget);
     });
   });
 }

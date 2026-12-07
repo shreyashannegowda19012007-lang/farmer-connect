@@ -42,14 +42,27 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
-      select: { id: true, email: true, phone: true, role: true },
+      select: { id: true, email: true, phone: true, role: true, isSuspended: true, suspendedReason: true },
     });
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Unauthorized: User not found' });
     }
 
-    req.user = user;
+    if (user.isSuspended) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_SUSPENDED',
+        message: `Account suspended${user.suspendedReason ? `: ${user.suspendedReason}` : '. Contact support to appeal.'}`,
+      });
+    }
+
+    req.user = {
+      id: user.id,
+      email: user.email,
+      phone: user.phone,
+      role: user.role,
+    };
     next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {

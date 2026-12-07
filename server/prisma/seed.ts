@@ -719,6 +719,364 @@ async function main() {
     `;
   }
 
+  // Phase 5: Default Notification Preferences for all 8 demo users
+  const allDemoUsers = [
+    farmer,
+    farmerPending,
+    farmerUnverified,
+    traveller,
+    corridorFarmer,
+    fpo,
+    buyer,
+    admin,
+  ];
+  for (const demoUser of allDemoUsers) {
+    await prisma.notificationPreference.upsert({
+      where: { userId: demoUser.id },
+      update: {},
+      create: {
+        userId: demoUser.id,
+        pushEnabled: true,
+        smsEnabled: true,
+        whatsappEnabled: true,
+        emailEnabled: true,
+      },
+    });
+  }
+
+  // Phase 5: Historical completed DELIVERED Papaya order + TRANSFERRED payout + 5-star verified Review
+  let papayaProduce = await prisma.produce.findFirst({
+    where: { supplierId: corridorFarmer.id, crop: 'Papaya' },
+  });
+  if (!papayaProduce) {
+    papayaProduce = await prisma.produce.create({
+      data: {
+        supplierId: corridorFarmer.id,
+        farmId: corridorFarm.id,
+        crop: 'Papaya',
+        quantity: 0,
+        unit: 'KG',
+        listingTier: 'BULK_WHOLESALE',
+        minOrderQty: 10,
+        maxOrderQty: 50,
+        harvestDate: new Date(Date.now() - 10 * 86400_000),
+        location: 'Channapatna, Karnataka',
+        latitude: 12.6518,
+        longitude: 77.2066,
+        qualityGrade: 'Grade A',
+        expectedPrice: 40,
+        status: 'SOLD',
+      },
+    });
+    await syncProduceGeo(papayaProduce.id, 12.6518, 77.2066, 12.6518, 77.2066);
+  }
+
+  let papayaOrder = await prisma.order.findFirst({
+    where: { produceId: papayaProduce.id, buyerId: buyer.id },
+  });
+  if (!papayaOrder) {
+    papayaOrder = await prisma.order.create({
+      data: {
+        produceId: papayaProduce.id,
+        buyerId: buyer.id,
+        supplierId: corridorFarmer.id,
+        agreedQuantity: 50,
+        agreedPrice: 40,
+        status: 'DELIVERED',
+        events: {
+          create: [
+            { status: 'PENDING', description: 'Historical Papaya order placed', location: 'Bengaluru' },
+            { status: 'CONFIRMED', description: 'Confirmed by Channapatna Orchards', location: 'Channapatna' },
+            { status: 'DELIVERED', description: 'Delivered in full', location: 'Bengaluru' },
+          ],
+        },
+      },
+    });
+
+    const papayaGross = 200000; // Rs 2,000.00
+    const papayaFee = 4000; // 2%
+    const papayaGst = 720; // 18% of fee
+    const papayaNet = papayaGross - papayaFee - papayaGst;
+
+    const papayaPayment = await prisma.payment.create({
+      data: {
+        orderId: papayaOrder.id,
+        buyerId: buyer.id,
+        amount: papayaGross,
+        grossAmountPaise: papayaGross,
+        platformFeePaise: papayaFee,
+        gstOnFeePaise: papayaGst,
+        netFarmerPayoutPaise: papayaNet,
+        currency: 'INR',
+        status: 'CAPTURED',
+        provider: 'mock',
+        idempotencyKey: 'seed-papaya-payment-v5',
+        providerOrderId: 'order_seed_papaya_v5',
+        providerPaymentId: 'pay_seed_papaya_v5',
+        providerTxId: 'pay_seed_papaya_v5',
+      },
+    });
+
+    await prisma.escrowLedger.createMany({
+      data: [
+        {
+          orderId: papayaOrder.id,
+          paymentId: papayaPayment.id,
+          buyerId: buyer.id,
+          supplierId: corridorFarmer.id,
+          entryType: 'ESCROW_LOCKED',
+          amount: papayaGross,
+          currency: 'INR',
+          direction: 'CREDIT',
+          idempotencyKey: 'seed-papaya-escrow-lock-v5',
+          description: 'Seeded historical Papaya escrow lock',
+        },
+        {
+          orderId: papayaOrder.id,
+          paymentId: papayaPayment.id,
+          buyerId: buyer.id,
+          supplierId: corridorFarmer.id,
+          entryType: 'ESCROW_RELEASED',
+          amount: papayaGross,
+          currency: 'INR',
+          direction: 'DEBIT',
+          idempotencyKey: 'seed-papaya-escrow-release-v5',
+          description: 'Seeded historical Papaya escrow release',
+        },
+      ],
+    });
+
+    await prisma.farmerPayout.create({
+      data: {
+        orderId: papayaOrder.id,
+        paymentId: papayaPayment.id,
+        farmerId: corridorFarmer.id,
+        idempotencyKey: `payout-order-${papayaOrder.id}`,
+        grossAmountPaise: papayaGross,
+        platformFeePaise: papayaFee,
+        gstOnFeePaise: papayaGst,
+        netPayoutPaise: papayaNet,
+        status: 'TRANSFERRED',
+        providerTransferId: 'trf_seed_papaya_v5',
+        scheduledFor: new Date(Date.now() - 8 * 86400_000),
+        transferredAt: new Date(Date.now() - 7 * 86400_000),
+      },
+    });
+  }
+
+  const existingPapayaReview = await prisma.review.findUnique({
+    where: { orderId_reviewerId: { orderId: papayaOrder.id, reviewerId: buyer.id } },
+  });
+  if (!existingPapayaReview) {
+    await prisma.review.create({
+      data: {
+        orderId: papayaOrder.id,
+        reviewerId: buyer.id,
+        revieweeId: corridorFarmer.id,
+        produceId: papayaProduce.id,
+        rating: 5,
+        comment: 'Fresh farm papayas delivered on schedule with zero bruising.',
+        tags: ['fresh_produce', 'on_time', 'accurate_weight'],
+      },
+    });
+    const ratingAgg = await prisma.review.aggregate({
+      where: { revieweeId: corridorFarmer.id, isHidden: false },
+      _avg: { rating: true },
+      _count: { rating: true },
+    });
+    await prisma.user.update({
+      where: { id: corridorFarmer.id },
+      data: {
+        averageRating: Number((ratingAgg._avg.rating ?? 5).toFixed(2)),
+        ratingCount: ratingAgg._count.rating,
+      },
+    });
+  }
+
+  // Phase 5: Sample OPEN Dispute on a delivered Banana order with payout ON_HOLD
+  let watermelonProduce = await prisma.produce.findFirst({
+    where: { supplierId: corridorFarmer.id, crop: 'Watermelon' },
+  });
+  if (!watermelonProduce) {
+    watermelonProduce = await prisma.produce.create({
+      data: {
+        supplierId: corridorFarmer.id,
+        farmId: corridorFarm.id,
+        crop: 'Watermelon',
+        quantity: 0,
+        unit: 'KG',
+        listingTier: 'BULK_WHOLESALE',
+        minOrderQty: 10,
+        maxOrderQty: 40,
+        harvestDate: new Date(Date.now() - 5 * 86400_000),
+        location: 'Channapatna, Karnataka',
+        latitude: 12.6518,
+        longitude: 77.2066,
+        qualityGrade: 'Grade A',
+        expectedPrice: 25,
+        status: 'SOLD',
+      },
+    });
+    await syncProduceGeo(watermelonProduce.id, 12.6518, 77.2066, 12.6518, 77.2066);
+  }
+
+  let watermelonOrder = await prisma.order.findFirst({
+    where: { produceId: watermelonProduce.id, buyerId: buyer.id },
+  });
+  if (!watermelonOrder) {
+    watermelonOrder = await prisma.order.create({
+      data: {
+        produceId: watermelonProduce.id,
+        buyerId: buyer.id,
+        supplierId: corridorFarmer.id,
+        agreedQuantity: 40,
+        agreedPrice: 25,
+        status: 'DELIVERED',
+        events: {
+          create: [
+            { status: 'PENDING', description: 'Watermelon order placed', location: 'Bengaluru' },
+            { status: 'CONFIRMED', description: 'Confirmed by orchard', location: 'Channapatna' },
+            { status: 'DELIVERED', description: 'Delivered with crate bruising claim', location: 'Bengaluru' },
+          ],
+        },
+      },
+    });
+
+    const wmGross = 100000; // Rs 1,000.00
+    const wmFee = 2000;
+    const wmGst = 360;
+    const wmNet = wmGross - wmFee - wmGst;
+
+    const wmPayment = await prisma.payment.create({
+      data: {
+        orderId: watermelonOrder.id,
+        buyerId: buyer.id,
+        amount: wmGross,
+        grossAmountPaise: wmGross,
+        platformFeePaise: wmFee,
+        gstOnFeePaise: wmGst,
+        netFarmerPayoutPaise: wmNet,
+        currency: 'INR',
+        status: 'CAPTURED',
+        provider: 'mock',
+        idempotencyKey: 'seed-watermelon-payment-v5',
+        providerOrderId: 'order_seed_wm_v5',
+        providerPaymentId: 'pay_seed_wm_v5',
+        providerTxId: 'pay_seed_wm_v5',
+      },
+    });
+
+    await prisma.escrowLedger.createMany({
+      data: [
+        {
+          orderId: watermelonOrder.id,
+          paymentId: wmPayment.id,
+          buyerId: buyer.id,
+          supplierId: corridorFarmer.id,
+          entryType: 'ESCROW_LOCKED',
+          amount: wmGross,
+          currency: 'INR',
+          direction: 'CREDIT',
+          idempotencyKey: 'seed-wm-escrow-lock-v5',
+          description: 'Seeded Watermelon escrow lock',
+        },
+        {
+          orderId: watermelonOrder.id,
+          paymentId: wmPayment.id,
+          buyerId: buyer.id,
+          supplierId: corridorFarmer.id,
+          entryType: 'ESCROW_RELEASED',
+          amount: wmGross,
+          currency: 'INR',
+          direction: 'DEBIT',
+          idempotencyKey: 'seed-wm-escrow-release-v5',
+          description: 'Seeded Watermelon escrow release prior to dispute hold',
+        },
+      ],
+    });
+
+    await prisma.farmerPayout.create({
+      data: {
+        orderId: watermelonOrder.id,
+        paymentId: wmPayment.id,
+        farmerId: corridorFarmer.id,
+        idempotencyKey: `payout-order-${watermelonOrder.id}`,
+        grossAmountPaise: wmGross,
+        platformFeePaise: wmFee,
+        gstOnFeePaise: wmGst,
+        netPayoutPaise: wmNet,
+        status: 'ON_HOLD',
+        failureReason: 'Payout held automatically by Dispute DSP-2026-00001',
+        scheduledFor: new Date(),
+      },
+    });
+  }
+
+  const existingSeedDispute = await prisma.dispute.findFirst({
+    where: { orderId: watermelonOrder.id },
+  });
+  if (!existingSeedDispute) {
+    await prisma.$executeRaw`SELECT setval('dispute_code_seq', 1, true)`;
+    await prisma.dispute.create({
+      data: {
+        disputeCode: 'DSP-2026-00001',
+        orderId: watermelonOrder.id,
+        raisedById: buyer.id,
+        againstUserId: corridorFarmer.id,
+        reason: 'QUALITY_MISMATCH',
+        status: 'OPEN',
+        description: 'Four crates in the bottom stack had transit splitting; requesting 50% quality refund.',
+        requestedRefundPaise: 50000,
+        timeline: {
+          create: [
+            {
+              actorId: buyer.id,
+              actorRole: 'BUYER',
+              eventType: 'DISPUTE_OPENED',
+              note: 'Buyer raised quality mismatch claim with crate inspection request.',
+              isInternal: false,
+            },
+            {
+              actorId: null,
+              actorRole: 'ADMIN',
+              eventType: 'PAYOUT_HELD',
+              note: 'FarmerPayout automatically moved to ON_HOLD pending dispute resolution.',
+              isInternal: false,
+            },
+          ],
+        },
+      },
+    });
+  }
+
+  // Phase 5: Sample OPEN Support Ticket
+  const existingTicket = await prisma.supportTicket.findFirst({
+    where: { userId: buyer.id, ticketCode: 'SUP-2026-00001' },
+  });
+  if (!existingTicket) {
+    await prisma.$executeRaw`SELECT setval('support_ticket_seq', 1, true)`;
+    await prisma.supportTicket.create({
+      data: {
+        ticketCode: 'SUP-2026-00001',
+        userId: buyer.id,
+        orderId: watermelonOrder.id,
+        subject: 'Requesting inspection photo review for DSP-2026-00001',
+        category: 'DISPUTE_SUPPORT',
+        priority: 'HIGH',
+        status: 'OPEN',
+        messages: {
+          create: [
+            {
+              senderId: buyer.id,
+              body: 'Hello support team, could an operator review the crate condition for our Watermelon order?',
+              isInternalNote: false,
+            },
+          ],
+        },
+      },
+    });
+  }
+
   console.log('Seed completed successfully!');
 }
 

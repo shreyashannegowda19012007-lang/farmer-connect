@@ -54,6 +54,10 @@ export interface User {
   role: Role;
   location?: string | null;
   verificationStatus?: VerificationStatus;
+  isSuspended?: boolean;
+  suspendedReason?: string | null;
+  averageRating?: number;
+  ratingCount?: number;
 }
 
 export interface ProducePhoto {
@@ -350,12 +354,16 @@ export interface Order {
     name: string;
     email?: string;
     location?: string;
+    averageRating?: number;
+    ratingCount?: number;
   };
   supplier?: {
     id?: string;
     name: string;
     email?: string;
     location?: string;
+    averageRating?: number;
+    ratingCount?: number;
   };
   produce?: {
     id?: string;
@@ -559,4 +567,222 @@ export interface MatchItem {
     availableQuantity: number;
     price: number;
   }[];
+}
+
+export interface ChatMessageItem {
+  id: string;
+  roomId: string;
+  senderId: string;
+  body: string;
+  originalRedacted: boolean;
+  attachmentUrl?: string | null;
+  readAt?: string | null;
+  createdAt: string;
+  sender: {
+    id: string;
+    name: string;
+    role: Role;
+  };
+}
+
+export interface OrderChatRoomData {
+  room: {
+    id: string;
+    orderId: string;
+    status: 'ACTIVE' | 'CLOSED' | 'ARCHIVED';
+    closedAt?: string | null;
+    crop: string;
+    orderStatus: OrderStatus;
+    counterparty: {
+      id: string;
+      name: string;
+      role: Role;
+    };
+  };
+  unreadCount: number;
+  messages: ChatMessageItem[];
+}
+
+export interface NotificationLogItem {
+  id: string;
+  userId: string;
+  channel: 'PUSH' | 'SMS' | 'WHATSAPP' | 'EMAIL' | 'IN_APP';
+  templateKey: string;
+  title: string;
+  body: string;
+  payload?: Record<string, unknown> | null;
+  status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'FAILED' | 'READ';
+  readAt?: string | null;
+  sentAt?: string | null;
+  createdAt: string;
+}
+
+export interface NotificationPreferenceItem {
+  id: string;
+  userId: string;
+  pushEnabled: boolean;
+  smsEnabled: boolean;
+  whatsappEnabled: boolean;
+  emailEnabled: boolean;
+  quietHoursStart?: number | null;
+  quietHoursEnd?: number | null;
+}
+
+export interface ReviewItem {
+  id: string;
+  orderId: string;
+  reviewerId: string;
+  revieweeId: string;
+  rating: number;
+  comment?: string | null;
+  tags?: string[] | null;
+  isHidden: boolean;
+  createdAt: string;
+  reviewer?: { id: string; name: string; role: Role };
+  reviewee?: { id: string; name: string; role: Role; averageRating?: number; ratingCount?: number };
+  produce?: { id: string; crop: string } | null;
+}
+
+export type DisputeReasonType =
+  | 'QUALITY_MISMATCH'
+  | 'QUANTITY_SHORTAGE'
+  | 'NO_SHOW_DISPUTE'
+  | 'LATE_PICKUP'
+  | 'PAYMENT_ISSUE'
+  | 'DAMAGED_PRODUCE'
+  | 'HARASSMENT'
+  | 'OTHER';
+
+export type DisputeStatusType =
+  | 'OPEN'
+  | 'UNDER_REVIEW'
+  | 'AWAITING_EVIDENCE'
+  | 'RESOLVED_REFUND_FULL'
+  | 'RESOLVED_REFUND_PARTIAL'
+  | 'RESOLVED_PAYOUT_RELEASED'
+  | 'DISMISSED';
+
+export interface DisputeTimelineItem {
+  id: string;
+  disputeId: string;
+  actorId?: string | null;
+  actorRole?: Role | null;
+  eventType: string;
+  note: string;
+  isInternal: boolean;
+  createdAt: string;
+  actor?: { id: string; name: string; role: Role } | null;
+}
+
+export interface DisputeItem {
+  id: string;
+  disputeCode: string;
+  orderId: string;
+  raisedById: string;
+  againstUserId: string;
+  assignedAdminId?: string | null;
+  reason: DisputeReasonType;
+  status: DisputeStatusType;
+  description: string;
+  requestedRefundPaise?: number | null;
+  resolvedRefundPaise?: number | null;
+  evidenceUrls?: string[] | null;
+  resolutionNotes?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+  order?: {
+    id: string;
+    status: OrderStatus;
+    agreedQuantity?: number;
+    agreedPrice?: number;
+    produce?: { id?: string; crop: string };
+    payments?: Array<{ id: string; amount: number; refundedAmountPaise: number; status: string }>;
+    farmerPayout?: {
+      id: string;
+      status: string;
+      grossAmountPaise: number;
+      netPayoutPaise: number;
+      failureReason?: string | null;
+    } | null;
+  };
+  raisedBy?: { id: string; name: string; role: Role };
+  againstUser?: { id: string; name: string; role: Role };
+  assignedAdmin?: { id: string; name: string; role: Role } | null;
+  timeline?: DisputeTimelineItem[];
+}
+
+export interface SupportTicketItem {
+  id: string;
+  ticketCode: string;
+  userId: string;
+  orderId?: string | null;
+  disputeId?: string | null;
+  assignedAdminId?: string | null;
+  subject: string;
+  category: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  status: 'OPEN' | 'IN_PROGRESS' | 'WAITING_ON_USER' | 'RESOLVED' | 'CLOSED';
+  createdAt: string;
+  updatedAt: string;
+  user?: { id: string; name: string; role: Role };
+  order?: { id: string; status: OrderStatus; produce?: { crop: string } } | null;
+  dispute?: { id: string; disputeCode: string; status: DisputeStatusType } | null;
+  messages: Array<{
+    id: string;
+    ticketId: string;
+    senderId: string;
+    body: string;
+    isInternalNote: boolean;
+    createdAt: string;
+    sender: { id: string; name: string; role: Role };
+  }>;
+}
+
+export interface AdminOpsOverview {
+  openDisputesCount: number;
+  openSupportTicketsCount: number;
+  urgentSupportTicketsCount: number;
+  openAbuseReportsCount: number;
+  pendingKycCount: number;
+  heldPayoutsCount: number;
+  heldPayoutsPaise: number;
+  suspendedUsersCount: number;
+  grossGmvPaise: number;
+  netGmvPaise: number;
+  lastReconciliationRun?: ReconciliationRunItem | null;
+}
+
+export interface AdminUserDirectoryItem {
+  id: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  role: Role;
+  location?: string | null;
+  verificationStatus: VerificationStatus;
+  isSuspended: boolean;
+  suspendedReason?: string | null;
+  suspendedAt?: string | null;
+  averageRating: number;
+  ratingCount: number;
+  createdAt: string;
+  _count: {
+    ordersAsBuyer: number;
+    ordersAsSupplier: number;
+    disputesRaised: number;
+  };
+}
+
+export interface AbuseReportItem {
+  id: string;
+  category: string;
+  details: string;
+  status: 'OPEN' | 'REVIEWING' | 'ACTION_TAKEN' | 'DISMISSED';
+  resolutionNote?: string | null;
+  createdAt: string;
+  reporter: { id: string; name: string; role: Role };
+  reportedUser?: { id: string; name: string; role: Role; isSuspended: boolean } | null;
+  order?: { id: string; status: OrderStatus } | null;
+  review?: { id: string; rating: number; comment?: string | null; isHidden: boolean } | null;
+  chatMessage?: { id: string; body: string; originalRedacted: boolean } | null;
 }

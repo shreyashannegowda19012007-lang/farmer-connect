@@ -12,6 +12,10 @@ import 'package:farmer_app/features/onboarding/onboarding_repository.dart';
 import 'package:farmer_app/features/onboarding/onboarding_screen.dart';
 import 'package:farmer_app/features/orders/order_models.dart';
 import 'package:farmer_app/features/orders/orders_repository.dart';
+import 'package:farmer_app/features/trust_ops/notifications_screen.dart';
+import 'package:farmer_app/features/trust_ops/order_chat_screen.dart';
+import 'package:farmer_app/features/trust_ops/support_screen.dart';
+import 'package:farmer_app/features/trust_ops/trust_ops_repository.dart';
 import 'package:farmer_app/l10n/app_strings.dart';
 import 'package:farmer_app/main.dart';
 
@@ -519,6 +523,182 @@ void main() {
       expect(find.textContaining('RAZORPAY TEST MODE'), findsOneWidget);
       expect(find.textContaining('Net ₹941.00'), findsOneWidget);
       expect(find.textContaining('FC-2026-27-000001'), findsOneWidget);
+    });
+  });
+
+  group('Phase 5: Chat, Masked Call, Notifications & Support UI', () {
+    testWidgets('OrderChatScreen renders masked PII banner, sends chat message & initiates masked call', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'jwt-farmer'));
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/orders/ord-p5/chat') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'room': {'status': 'ACTIVE'},
+              'messages': [
+                {
+                  'id': 'm1',
+                  'senderId': 'buyer-1',
+                  'body': 'Arriving at layby by 4 PM',
+                  'originalRedacted': false,
+                  'createdAt': '2026-12-07T10:00:00Z',
+                  'sender': {'name': 'Demo Buyer', 'role': 'BUYER'},
+                }
+              ],
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/orders/ord-p5/chat/messages') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'redacted': true,
+              'message': {
+                'id': 'm2',
+                'senderId': 'farmer-1',
+                'body': 'Call me at [contact hidden for privacy]',
+                'originalRedacted': true,
+                'createdAt': '2026-12-07T10:01:00Z',
+                'sender': {'name': 'Demo Farmer', 'role': 'FARMER'},
+              },
+            },
+          }), 201);
+        }
+        if (req.url.path == '/api/orders/ord-p5/masked-call') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'call': {
+                'sessionId': 'call-1',
+                'virtualNumber': '+91-80-4092-1234',
+                'provider': 'mock',
+                'disclaimer': 'Phone numbers remain masked.',
+              },
+            },
+          }), 201);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = TrustOpsRepository(apiClient: api);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OrderChatScreen(orderId: 'ord-p5', cropName: 'Tomato', repository: repo),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Privacy active'), findsOneWidget);
+      expect(find.text('Arriving at layby by 4 PM'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('chat_message_input')), 'Call me at 9876543210');
+      await tester.tap(find.byKey(const Key('chat_send_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('[contact hidden for privacy]'), findsOneWidget);
+      expect(find.textContaining('Contact details automatically masked'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('masked_call_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('+91-80-4092-1234'), findsOneWidget);
+    });
+
+    testWidgets('NotificationsScreen toggles channels and SupportScreen submits tickets & shows dispute hold', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'jwt-farmer'));
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/notifications/mine') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'unreadCount': 1,
+              'notifications': [
+                {
+                  'id': 'n1',
+                  'title': 'Payout Placed on Hold',
+                  'body': 'Held under DSP-2026-00001',
+                  'channel': 'IN_APP',
+                  'status': 'DELIVERED',
+                  'readAt': null,
+                }
+              ],
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/notifications/preferences') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'preferences': {
+                'pushEnabled': true,
+                'smsEnabled': true,
+                'whatsappEnabled': false,
+                'emailEnabled': true,
+              },
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/disputes/mine') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'disputes': [
+                {
+                  'id': 'd1',
+                  'disputeCode': 'DSP-2026-00001',
+                  'reason': 'QUALITY_MISMATCH',
+                  'status': 'OPEN',
+                  'description': 'Crate damage check',
+                  'order': {'farmerPayout': {'status': 'ON_HOLD'}},
+                }
+              ],
+            },
+          }), 200);
+        }
+        if (req.url.path == '/api/support/tickets/mine') {
+          return http.Response(jsonEncode({'success': true, 'data': {'tickets': []}}), 200);
+        }
+        if (req.url.path == '/api/support/tickets' && req.method == 'POST') {
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': {
+              'ticket': {
+                'id': 't1',
+                'ticketCode': 'SUP-2026-00009',
+                'subject': 'Need payout clarification',
+                'category': 'ORDER_ISSUE',
+                'priority': 'MEDIUM',
+                'status': 'OPEN',
+              },
+            },
+          }), 201);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = TrustOpsRepository(apiClient: api);
+
+      await tester.pumpWidget(MaterialApp(home: NotificationsScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      expect(find.text('Payout Placed on Hold'), findsOneWidget);
+      expect(find.text('Push Alerts (FCM)'), findsOneWidget);
+
+      await tester.pumpWidget(MaterialApp(home: SupportScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('DSP-2026-00001'), findsOneWidget);
+      expect(find.text('Payout: ON_HOLD'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('support_subject_input')), 'Need payout clarification');
+      await tester.enterText(find.byKey(const Key('support_body_input')), 'Please check dispute status.');
+      await tester.tap(find.byKey(const Key('support_submit_btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('SUP-2026-00009 submitted'), findsOneWidget);
     });
   });
 }

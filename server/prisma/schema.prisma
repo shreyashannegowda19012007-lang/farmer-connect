@@ -149,6 +149,71 @@ enum WebhookStatus {
   FAILED
 }
 
+enum ChatRoomStatus {
+  ACTIVE
+  CLOSED
+  ARCHIVED
+}
+
+enum NotificationChannel {
+  PUSH
+  SMS
+  WHATSAPP
+  EMAIL
+  IN_APP
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  READ
+}
+
+enum DisputeReason {
+  QUALITY_MISMATCH
+  QUANTITY_SHORTAGE
+  NO_SHOW_DISPUTE
+  LATE_PICKUP
+  PAYMENT_ISSUE
+  DAMAGED_PRODUCE
+  HARASSMENT
+  OTHER
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  AWAITING_EVIDENCE
+  RESOLVED_REFUND_FULL
+  RESOLVED_REFUND_PARTIAL
+  RESOLVED_PAYOUT_RELEASED
+  DISMISSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_ON_USER
+  RESOLVED
+  CLOSED
+}
+
+enum AbuseReportStatus {
+  OPEN
+  REVIEWING
+  ACTION_TAKEN
+  DISMISSED
+}
+
 enum VerificationStatus {
   UNVERIFIED
   PENDING
@@ -219,6 +284,20 @@ enum AuditAction {
   SETTLEMENT_GENERATED
   RECONCILIATION_RUN
   RECONCILIATION_DISCREPANCY
+  CHAT_MESSAGE_FLAGGED
+  MASKED_CALL_INITIATED
+  REVIEW_CREATED
+  REVIEW_MODERATED
+  ABUSE_REPORT_CREATED
+  DISPUTE_OPENED
+  DISPUTE_UPDATED
+  DISPUTE_RESOLVED
+  SUPPORT_TICKET_CREATED
+  SUPPORT_TICKET_UPDATED
+  USER_SUSPENDED
+  USER_REACTIVATED
+  PAYOUT_HELD
+  PAYOUT_APPROVED
 }
 
 model User {
@@ -234,6 +313,11 @@ model User {
   locationGeo        Unsupported("geography(Point, 4326)")?
   role               Role                                  @default(FARMER)
   verificationStatus VerificationStatus                    @default(UNVERIFIED)
+  isSuspended        Boolean                               @default(false)
+  suspendedReason    String?
+  suspendedAt        DateTime?
+  averageRating      Float                                 @default(0)
+  ratingCount        Int                                   @default(0)
   createdAt          DateTime                              @default(now())
   updatedAt          DateTime                              @updatedAt
 
@@ -259,7 +343,28 @@ model User {
   payoutsAsFarmer            FarmerPayout[]     @relation("PayoutFarmer")
   payoutsAsFpo               FarmerPayout[]     @relation("PayoutFpo")
   gstInvoices                GstInvoice[]       @relation("InvoiceRecipient")
-  settlementBatchesGenerated SettlementBatch[]  @relation("SettlementBatchGenerator")
+  settlementBatchesGenerated SettlementBatch[]       @relation("SettlementBatchGenerator")
+  chatRoomsAsBuyer           OrderChatRoom[]         @relation("ChatBuyer")
+  chatRoomsAsSupplier        OrderChatRoom[]         @relation("ChatSupplier")
+  chatMessagesSent           ChatMessage[]
+  maskedCallsAsCaller        MaskedCallSession[]     @relation("MaskedCaller")
+  maskedCallsAsCallee        MaskedCallSession[]     @relation("MaskedCallee")
+  deviceTokens               DeviceToken[]
+  notificationPreference     NotificationPreference?
+  notificationLogs           NotificationLog[]
+  reviewsWritten             Review[]                @relation("ReviewWriter")
+  reviewsReceived            Review[]                @relation("ReviewRecipient")
+  reviewsModerated           Review[]                @relation("ReviewModerator")
+  abuseReportsFiled          AbuseReport[]           @relation("AbuseReporter")
+  abuseReportsAgainst        AbuseReport[]           @relation("AbuseReportedUser")
+  abuseReportsResolved       AbuseReport[]           @relation("AbuseResolver")
+  disputesRaised             Dispute[]               @relation("DisputeRaiser")
+  disputesAgainst            Dispute[]               @relation("DisputeTarget")
+  disputesAssigned           Dispute[]               @relation("DisputeAssignee")
+  disputeEvents              DisputeTimelineEvent[]
+  supportTickets             SupportTicket[]         @relation("SupportOwner")
+  supportAssigned            SupportTicket[]         @relation("SupportAssignee")
+  supportMessages            SupportMessage[]
   refreshTokens              RefreshToken[]
   auditLogs                  AuditLog[]
 }
@@ -428,6 +533,7 @@ model Produce {
   cartItems         CartItem[]
   stockReservations StockReservation[]
   orders            Order[]
+  reviews           Review[]
 
   @@index([supplierId])
   @@index([farmId])
@@ -509,6 +615,12 @@ model Order {
   refunds           Refund[]
   farmerPayout      FarmerPayout?
   gstInvoices       GstInvoice[]
+  chatRoom          OrderChatRoom?
+  maskedCalls       MaskedCallSession[]
+  reviews           Review[]
+  abuseReports      AbuseReport[]
+  disputes          Dispute[]
+  supportTickets    SupportTicket[]
 
   @@index([buyerId])
   @@index([supplierId])
@@ -897,4 +1009,242 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
   @@index([action, createdAt])
+}
+
+model OrderChatRoom {
+  id         String         @id @default(uuid())
+  orderId    String         @unique
+  buyerId    String
+  supplierId String
+  status     ChatRoomStatus @default(ACTIVE)
+  closedAt   DateTime?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  order    Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  buyer    User          @relation("ChatBuyer", fields: [buyerId], references: [id])
+  supplier User          @relation("ChatSupplier", fields: [supplierId], references: [id])
+  messages ChatMessage[]
+
+  @@index([buyerId])
+  @@index([supplierId])
+}
+
+model ChatMessage {
+  id               String    @id @default(uuid())
+  roomId           String
+  senderId         String
+  body             String
+  originalRedacted Boolean   @default(false)
+  attachmentUrl    String?
+  readAt           DateTime?
+  createdAt        DateTime  @default(now())
+
+  room         OrderChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender       User          @relation(fields: [senderId], references: [id])
+  abuseReports AbuseReport[]
+
+  @@index([roomId, createdAt])
+}
+
+model MaskedCallSession {
+  id                String   @id @default(uuid())
+  orderId           String
+  callerId          String
+  calleeId          String
+  provider          String
+  providerSessionId String?
+  virtualNumber     String
+  expiresAt         DateTime
+  durationSeconds   Int?
+  status            String   @default("INITIATED") // INITIATED | CONNECTED | COMPLETED | EXPIRED
+  createdAt         DateTime @default(now())
+
+  order  Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  caller User  @relation("MaskedCaller", fields: [callerId], references: [id])
+  callee User  @relation("MaskedCallee", fields: [calleeId], references: [id])
+
+  @@index([orderId, createdAt])
+}
+
+model DeviceToken {
+  id         String   @id @default(uuid())
+  userId     String
+  platform   String   // ANDROID | IOS | WEB
+  fcmToken   String   @unique
+  isActive   Boolean  @default(true)
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+}
+
+model NotificationPreference {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  pushEnabled     Boolean  @default(true)
+  smsEnabled      Boolean  @default(true)
+  whatsappEnabled Boolean  @default(true)
+  emailEnabled    Boolean  @default(true)
+  quietHoursStart Int?
+  quietHoursEnd   Int?
+  updatedAt       DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model NotificationLog {
+  id           String              @id @default(uuid())
+  userId       String
+  channel      NotificationChannel
+  templateKey  String
+  title        String
+  body         String
+  payload      Json?
+  status       NotificationStatus  @default(QUEUED)
+  providerRef  String?
+  errorMessage String?
+  readAt       DateTime?
+  sentAt       DateTime?
+  createdAt    DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, channel, createdAt])
+  @@index([userId, readAt])
+}
+
+model Review {
+  id            String   @id @default(uuid())
+  orderId       String
+  reviewerId    String
+  revieweeId    String
+  produceId     String?
+  rating        Int
+  comment       String?
+  tags          Json?
+  isHidden      Boolean  @default(false)
+  moderatedById String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  reviewer     User          @relation("ReviewWriter", fields: [reviewerId], references: [id])
+  reviewee     User          @relation("ReviewRecipient", fields: [revieweeId], references: [id])
+  produce      Produce?      @relation(fields: [produceId], references: [id], onDelete: SetNull)
+  moderatedBy  User?         @relation("ReviewModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  abuseReports AbuseReport[]
+
+  @@unique([orderId, reviewerId])
+  @@index([revieweeId, isHidden, createdAt])
+}
+
+model AbuseReport {
+  id             String            @id @default(uuid())
+  reporterId     String
+  reportedUserId String?
+  orderId        String?
+  reviewId       String?
+  chatMessageId  String?
+  category       String
+  details        String
+  status         AbuseReportStatus @default(OPEN)
+  resolutionNote String?
+  resolvedById   String?
+  resolvedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  reporter     User         @relation("AbuseReporter", fields: [reporterId], references: [id])
+  reportedUser User?        @relation("AbuseReportedUser", fields: [reportedUserId], references: [id], onDelete: SetNull)
+  order        Order?       @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  review       Review?      @relation(fields: [reviewId], references: [id], onDelete: SetNull)
+  chatMessage  ChatMessage? @relation(fields: [chatMessageId], references: [id], onDelete: SetNull)
+  resolvedBy   User?        @relation("AbuseResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+}
+
+model Dispute {
+  id                   String        @id @default(uuid())
+  disputeCode          String        @unique
+  orderId              String
+  raisedById           String
+  againstUserId        String
+  assignedAdminId      String?
+  reason               DisputeReason
+  status               DisputeStatus @default(OPEN)
+  description          String
+  requestedRefundPaise Int?
+  resolvedRefundPaise  Int?
+  evidenceUrls         Json?
+  resolutionNotes      String?
+  resolvedAt           DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  order          Order                  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  raisedBy       User                   @relation("DisputeRaiser", fields: [raisedById], references: [id])
+  againstUser    User                   @relation("DisputeTarget", fields: [againstUserId], references: [id])
+  assignedAdmin  User?                  @relation("DisputeAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  timeline       DisputeTimelineEvent[]
+  supportTickets SupportTicket[]
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@index([assignedAdminId])
+}
+
+model DisputeTimelineEvent {
+  id         String   @id @default(uuid())
+  disputeId  String
+  actorId    String?
+  actorRole  Role?
+  eventType  String
+  note       String
+  isInternal Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  dispute Dispute @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([disputeId, createdAt])
+}
+
+model SupportTicket {
+  id              String                @id @default(uuid())
+  ticketCode      String                @unique
+  userId          String
+  orderId         String?
+  disputeId       String?
+  assignedAdminId String?
+  subject         String
+  category        String
+  priority        SupportTicketPriority @default(MEDIUM)
+  status          SupportTicketStatus   @default(OPEN)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  user          User             @relation("SupportOwner", fields: [userId], references: [id])
+  order         Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  dispute       Dispute?         @relation(fields: [disputeId], references: [id], onDelete: SetNull)
+  assignedAdmin User?            @relation("SupportAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  messages      SupportMessage[]
+
+  @@index([userId, status])
+  @@index([status, priority])
+}
+
+model SupportMessage {
+  id             String   @id @default(uuid())
+  ticketId       String
+  senderId       String
+  body           String
+  isInternalNote Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender User          @relation(fields: [senderId], references: [id])
+
+  @@index([ticketId, createdAt])
 }

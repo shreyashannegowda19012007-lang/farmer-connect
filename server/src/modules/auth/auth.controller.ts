@@ -95,6 +95,13 @@ export class AuthController {
       if (error.message === 'INVALID_CREDENTIALS') {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
       }
+      if (error.message === 'ACCOUNT_SUSPENDED') {
+        return res.status(403).json({
+          success: false,
+          code: 'ACCOUNT_SUSPENDED',
+          message: 'Your account has been suspended. Please contact support.',
+        });
+      }
       req.log?.error({ err: error }, 'Login error');
       return res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -155,6 +162,13 @@ export class AuthController {
       if (error.message === 'OTP_LOCKED') {
         return res.status(429).json({ success: false, message: 'Too many invalid OTP attempts. Request a new code.' });
       }
+      if (error.message === 'ACCOUNT_SUSPENDED') {
+        return res.status(403).json({
+          success: false,
+          code: 'ACCOUNT_SUSPENDED',
+          message: 'Your account has been suspended. Please contact support.',
+        });
+      }
       req.log?.error({ err: error }, 'OTP verify error');
       return res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -179,6 +193,13 @@ export class AuthController {
       clearRefreshCookie(res);
       if (error.message === 'INVALID_REFRESH_TOKEN' || error.message === 'REFRESH_TOKEN_REUSED') {
         return res.status(401).json({ success: false, message: 'Invalid or revoked refresh token' });
+      }
+      if (error.message === 'ACCOUNT_SUSPENDED') {
+        return res.status(403).json({
+          success: false,
+          code: 'ACCOUNT_SUSPENDED',
+          message: 'Your account has been suspended. Please contact support.',
+        });
       }
       req.log?.error({ err: error }, 'Token refresh error');
       return res.status(500).json({ success: false, message: 'Internal server error' });

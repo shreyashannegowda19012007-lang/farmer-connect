@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../l10n/app_strings.dart';
+import '../trust_ops/order_chat_screen.dart';
+import '../trust_ops/trust_ops_repository.dart';
 import 'bookings_models.dart';
 import 'bookings_repository.dart';
 
@@ -9,11 +11,13 @@ class BookingsHandoverScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.localeController,
+    this.trustOpsRepository,
     this.refreshTick = 0,
   });
 
   final BookingsRepository repository;
   final AppLocaleController localeController;
+  final TravellerTrustOpsRepository? trustOpsRepository;
   final int refreshTick;
 
   @override
@@ -85,6 +89,94 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
   }
 
   String _fmtPaise(int paise) => '₹${(paise / 100).toStringAsFixed(2)}';
+
+  Future<void> _openRateDialog(BookingOrderModel order) async {
+    final trust = widget.trustOpsRepository;
+    if (trust == null) return;
+    int selectedRating = 5;
+    final commentCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Rate Order · ${order.crop}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 4,
+                children: [1, 2, 3, 4, 5]
+                    .map((s) => ChoiceChip(
+                          label: Text('$s ★'),
+                          selected: selectedRating == s,
+                          onSelected: (_) => setDialogState(() => selectedRating = s),
+                        ))
+                    .toList(),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: commentCtrl,
+                decoration: const InputDecoration(hintText: 'Produce freshness & pickup note'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Submit')),
+          ],
+        ),
+      ),
+    );
+    final comment = commentCtrl.text.trim();
+    commentCtrl.dispose();
+    if (submitted != true) return;
+    try {
+      await trust.submitOrderReview(order.id, selectedRating, comment);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Review submitted')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _openDisputeDialog(BookingOrderModel order) async {
+    final trust = widget.trustOpsRepository;
+    if (trust == null) return;
+    final descCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Raise Dispute · ${order.crop}'),
+        content: TextField(
+          controller: descCtrl,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: 'Describe pickup or quality issue (>= 10 chars)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Submit Dispute')),
+        ],
+      ),
+    );
+    final desc = descCtrl.text.trim();
+    descCtrl.dispose();
+    if (submitted != true || desc.length < 10) return;
+    try {
+      final d = await trust.openDispute(order.id, 'QUALITY_MISMATCH', desc);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Dispute ${d.disputeCode} opened')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +273,35 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
                               },
                               child: const Text('Cancel Booking'),
                             ),
+                          if (widget.trustOpsRepository != null) ...[
+                            OutlinedButton.icon(
+                              key: Key('order_chat_btn_${order.id}'),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => OrderChatScreen(
+                                    orderId: order.id,
+                                    cropName: order.crop,
+                                    repository: widget.trustOpsRepository!,
+                                  ),
+                                ),
+                              ),
+                              icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                              label: const Text('Chat'),
+                            ),
+                            if (['PICKED_UP', 'DELIVERED'].contains(order.status))
+                              OutlinedButton.icon(
+                                key: Key('order_rate_btn_${order.id}'),
+                                onPressed: () => _openRateDialog(order),
+                                icon: const Icon(Icons.star_outline, size: 16),
+                                label: const Text('Rate'),
+                              ),
+                            OutlinedButton.icon(
+                              key: Key('order_dispute_btn_${order.id}'),
+                              onPressed: () => _openDisputeDialog(order),
+                              icon: const Icon(Icons.gavel_outlined, size: 16),
+                              label: const Text('Dispute'),
+                            ),
+                          ],
                         ],
                       ),
                       if (pass != null) ...[

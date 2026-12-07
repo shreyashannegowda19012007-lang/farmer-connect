@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../l10n/app_strings.dart';
+import '../trust_ops/order_chat_screen.dart';
+import '../trust_ops/trust_ops_repository.dart';
 import 'order_models.dart';
 import 'orders_repository.dart';
 
@@ -8,10 +10,12 @@ class OrdersScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.localeController,
+    this.trustOpsRepository,
   });
 
   final OrdersRepository repository;
   final AppLocaleController localeController;
+  final TrustOpsRepository? trustOpsRepository;
 
   @override
   State<OrdersScreen> createState() => _OrdersScreenState();
@@ -110,6 +114,90 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
   }
 
+  Future<void> _openRateDialog(FarmerOrderModel order) async {
+    final trust = widget.trustOpsRepository;
+    if (trust == null) return;
+    int selectedRating = 5;
+    final commentCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Rate Buyer · ${order.crop}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 4,
+                children: [1, 2, 3, 4, 5]
+                    .map((s) => ChoiceChip(
+                          label: Text('$s ★'),
+                          selected: selectedRating == s,
+                          onSelected: (_) => setDialogState(() => selectedRating = s),
+                        ))
+                    .toList(),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: commentCtrl,
+                decoration: const InputDecoration(hintText: 'Optional feedback'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Submit')),
+          ],
+        ),
+      ),
+    );
+    final comment = commentCtrl.text.trim();
+    commentCtrl.dispose();
+    if (submitted != true) return;
+    try {
+      await trust.submitOrderReview(order.id, selectedRating, comment);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Rating submitted')));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _openDisputeDialog(FarmerOrderModel order) async {
+    final trust = widget.trustOpsRepository;
+    if (trust == null) return;
+    final descCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Raise Dispute · ${order.crop}'),
+        content: TextField(
+          controller: descCtrl,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: 'Describe issue (>= 10 characters)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Submit Dispute')),
+        ],
+      ),
+    );
+    final desc = descCtrl.text.trim();
+    descCtrl.dispose();
+    if (submitted != true || desc.length < 10) return;
+    try {
+      final d = await trust.openDispute(order.id, 'OTHER', desc);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Dispute ${d.disputeCode} opened')),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.localeController.t;
@@ -183,6 +271,41 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 onPressed: () => _markNoShow(order),
                                 child: Text(t('mark_no_show')),
                               ),
+                          ],
+                        ),
+                      ],
+                      if (widget.trustOpsRepository != null) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              key: Key('order_chat_btn_${order.id}'),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => OrderChatScreen(
+                                    orderId: order.id,
+                                    cropName: order.crop,
+                                    repository: widget.trustOpsRepository!,
+                                  ),
+                                ),
+                              ),
+                              icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                              label: const Text('Chat'),
+                            ),
+                            if (['DELIVERED', 'PICKED_UP'].contains(order.status))
+                              OutlinedButton.icon(
+                                key: Key('order_rate_btn_${order.id}'),
+                                onPressed: () => _openRateDialog(order),
+                                icon: const Icon(Icons.star_outline, size: 16),
+                                label: const Text('Rate'),
+                              ),
+                            OutlinedButton.icon(
+                              key: Key('order_dispute_btn_${order.id}'),
+                              onPressed: () => _openDisputeDialog(order),
+                              icon: const Icon(Icons.gavel_outlined, size: 16),
+                              label: const Text('Dispute'),
+                            ),
                           ],
                         ),
                       ],

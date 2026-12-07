@@ -67,8 +67,8 @@ export class OrdersService {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
       include: {
-        buyer: { select: { id: true, name: true, email: true, location: true } },
-        supplier: { select: { id: true, name: true, email: true, location: true } },
+        buyer: { select: { id: true, name: true, location: true, averageRating: true, ratingCount: true } },
+        supplier: { select: { id: true, name: true, location: true, averageRating: true, ratingCount: true } },
         produce: true,
         pickupSlot: true,
         trip: true,

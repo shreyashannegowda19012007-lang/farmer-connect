@@ -13,6 +13,9 @@ import 'features/onboarding/onboarding_repository.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/orders/orders_repository.dart';
 import 'features/orders/orders_screen.dart';
+import 'features/trust_ops/notifications_screen.dart';
+import 'features/trust_ops/support_screen.dart';
+import 'features/trust_ops/trust_ops_repository.dart';
 import 'l10n/app_strings.dart';
 
 const String _defaultApiUrl = String.fromEnvironment(
@@ -31,12 +34,14 @@ class FarmerConnectApp extends StatefulWidget {
     this.apiClient,
     this.tokenStorage,
     this.localeController,
+    this.trustOpsRepository,
     this.apiBaseUrl = _defaultApiUrl,
   });
 
   final ApiClient? apiClient;
   final TokenStorage? tokenStorage;
   final AppLocaleController? localeController;
+  final TrustOpsRepository? trustOpsRepository;
   final String apiBaseUrl;
 
   @override
@@ -51,11 +56,13 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
   late final OnboardingRepository _onboardingRepo;
   late final OrdersRepository _ordersRepo;
   late final EarningsRepository _earningsRepo;
+  late final TrustOpsRepository _trustOpsRepo;
   late final AppLocaleController _localeController;
 
   FarmerUser? _user;
   bool _bootstrapping = true;
   int _tabIndex = 0;
+  int _unreadNotifs = 0;
 
   @override
   void initState() {
@@ -73,6 +80,7 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
     _onboardingRepo = OnboardingRepository(apiClient: _apiClient);
     _ordersRepo = OrdersRepository(apiClient: _apiClient);
     _earningsRepo = EarningsRepository(ordersRepository: _ordersRepo, apiClient: _apiClient);
+    _trustOpsRepo = widget.trustOpsRepository ?? TrustOpsRepository(apiClient: _apiClient);
     _restoreSession();
   }
 
@@ -91,6 +99,12 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
       _user = restored;
       _bootstrapping = false;
     });
+    if (restored != null) {
+      _trustOpsRepo.registerDeviceToken('fcm-farmer-${restored.id}').catchError((_) {});
+      _trustOpsRepo.fetchNotifications().then((res) {
+        if (mounted) setState(() => _unreadNotifs = res.unreadCount);
+      }).catchError((_) {});
+    }
   }
 
   Future<void> _logout() async {
@@ -118,7 +132,10 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
                   ? AuthScreen(
                       authRepository: _authRepo,
                       localeController: _localeController,
-                      onAuthenticated: (u) => setState(() => _user = u),
+                      onAuthenticated: (u) {
+                        setState(() => _user = u);
+                        _trustOpsRepo.registerDeviceToken('fcm-farmer-${u.id}').catchError((_) {});
+                      },
                     )
                   : Scaffold(
                       appBar: AppBar(
@@ -133,6 +150,42 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
                           ],
                         ),
                         actions: [
+                          Builder(
+                            builder: (appBarCtx) => Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  key: const Key('notifications_nav_btn'),
+                                  tooltip: 'Notifications',
+                                  onPressed: () => Navigator.of(appBarCtx).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => NotificationsScreen(
+                                        repository: _trustOpsRepo,
+                                        onUnreadChanged: (c) {
+                                          if (mounted) setState(() => _unreadNotifs = c);
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  icon: Badge(
+                                    isLabelVisible: _unreadNotifs > 0,
+                                    label: Text('$_unreadNotifs'),
+                                    child: const Icon(Icons.notifications_outlined),
+                                  ),
+                                ),
+                                IconButton(
+                                  key: const Key('support_nav_btn'),
+                                  tooltip: 'Disputes & Support',
+                                  onPressed: () => Navigator.of(appBarCtx).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => SupportScreen(repository: _trustOpsRepo),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.support_agent),
+                                ),
+                              ],
+                            ),
+                          ),
                           DropdownButton<AppLang>(
                             value: _localeController.lang,
                             underline: const SizedBox.shrink(),
@@ -161,6 +214,7 @@ class _FarmerConnectAppState extends State<FarmerConnectApp> {
                           OrdersScreen(
                             repository: _ordersRepo,
                             localeController: _localeController,
+                            trustOpsRepository: _trustOpsRepo,
                           ),
                           OnboardingScreen(
                             repository: _onboardingRepo,

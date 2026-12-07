@@ -9,6 +9,7 @@ Welcome to the Farmer Connect project documentation. The files listed below cove
 - [Phase 3 Traveller & Booking Guide](phase3_traveller_and_booking_guide.md): Documents Traveller trips, PostGIS corridor search, directions caching, Redis atomic stock locks, dual-mode order state machine, OTP/QR handovers, and Flutter Traveller App Beta.
 - [Phase 4 Payments & Settlements Guide](phase4_payments_and_settlements_guide.md): Covers Razorpay Route & mock providers, integer-paise commission & GST engine, HMAC webhooks, automated payouts, refunds, CSV settlements, and daily reconciliation.
 - [Phase 4 Money-Path Security Review](phase4_money_path_security_review.md): Threat matrix, OWASP/payment controls, and hardening findings.
+- [Phase 5 Communication, Trust & Ops Guide](phase5_communication_trust_and_ops_guide.md): Documents Socket.IO order chat, PII masking, masked calling, multi-channel notifications, verified reviews, disputes & payout holds, support runbook, and Admin Ops v2.
 - [Order and Logistics Design](order_and_logistics_design.md): Outlines the state machine used for order fulfillment and inventory reservations.
 - [Payment Design](payment_design.md): Describes payment domain models, idempotency, Razorpay Route integration, refunds, and daily reconciliation.
 - [Frontend Architecture](frontend_completion_report.md): Final audit report on the frontend application, UI integrations, and prototypes.

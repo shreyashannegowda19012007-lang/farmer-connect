@@ -2,21 +2,35 @@ import { Queue, Worker, QueueEvents, Job } from 'bullmq';
 import { ENV } from '../../config/env';
 import { logger } from '../../config/logger';
 
+export type NotificationEventType =
+  | 'ORDER_CREATED'
+  | 'ORDER_STATUS_CHANGED'
+  | 'OTP_DISPATCH'
+  | 'KYC_SUBMITTED'
+  | 'KYC_APPROVED'
+  | 'KYC_REJECTED'
+  | 'BOOKING_RESERVED'
+  | 'PICKUP_SLOT_REMINDER'
+  | 'READY_FOR_PICKUP'
+  | 'HANDOVER_CONFIRMED'
+  | 'ORDER_NO_SHOW'
+  | 'PAYMENT_CAPTURED'
+  | 'PAYOUT_TRANSFERRED'
+  | 'PAYOUT_HELD'
+  | 'REFUND_PROCESSED'
+  | 'ORDER_CHAT_MESSAGE'
+  | 'DISPUTE_OPENED'
+  | 'DISPUTE_RESOLVED'
+  | 'SUPPORT_TICKET_UPDATED';
+
 export interface NotificationJobData {
-  type:
-    | 'ORDER_CREATED'
-    | 'ORDER_STATUS_CHANGED'
-    | 'OTP_DISPATCH'
-    | 'KYC_SUBMITTED'
-    | 'KYC_APPROVED'
-    | 'KYC_REJECTED'
-    | 'BOOKING_RESERVED'
-    | 'HANDOVER_CONFIRMED'
-    | 'ORDER_NO_SHOW';
+  type: NotificationEventType;
   orderId?: string;
   status?: string;
   recipientId?: string;
+  title?: string;
   message: string;
+  payload?: Record<string, unknown>;
 }
 
 export interface ReservationSweepJobData {
@@ -57,10 +71,12 @@ let reconciliationEvents: QueueEvents | null = null;
 export type ReservationSweeperHandler = () => Promise<{ expiredReservations: number; expiredOrders: number }>;
 export type PayoutExecutorHandler = (payoutId: string) => Promise<unknown>;
 export type ReconciliationExecutorHandler = (triggeredBy: string) => Promise<ReconciliationReport>;
+export type NotificationDispatcherHandler = (data: NotificationJobData) => Promise<unknown>;
 
 let reservationSweeperHandler: ReservationSweeperHandler | null = null;
 let payoutExecutorHandler: PayoutExecutorHandler | null = null;
 let reconciliationExecutorHandler: ReconciliationExecutorHandler | null = null;
+let notificationDispatcherHandler: NotificationDispatcherHandler | null = null;
 
 export function registerReservationSweeper(handler: ReservationSweeperHandler) {
   reservationSweeperHandler = handler;
@@ -72,6 +88,10 @@ export function registerPayoutExecutor(handler: PayoutExecutorHandler) {
 
 export function registerReconciliationExecutor(handler: ReconciliationExecutorHandler) {
   reconciliationExecutorHandler = handler;
+}
+
+export function registerNotificationDispatcher(handler: NotificationDispatcherHandler) {
+  notificationDispatcherHandler = handler;
 }
 
 const activeWorkers: Worker[] = [];
@@ -116,7 +136,10 @@ export function startWorkers(): void {
   const notifWorker = new Worker<NotificationJobData>(
     'notifications',
     async (job: Job<NotificationJobData>) => {
-      logger.debug({ jobId: job.id, type: job.data.type }, 'Processed notification stub job');
+      logger.debug({ jobId: job.id, type: job.data.type }, 'Processing notification job');
+      if (notificationDispatcherHandler && job.data.recipientId) {
+        return await notificationDispatcherHandler(job.data);
+      }
       return { delivered: true };
     },
     { connection: queueConnection }
@@ -202,7 +225,19 @@ export async function scheduleReservationExpiry(reservationId: string, delayMs: 
 }
 
 export async function enqueueNotification(data: NotificationJobData): Promise<void> {
-  if (ENV.NODE_ENV === 'test' || process.env.NODE_ENV === 'test') {
+  if (
+    ENV.NODE_ENV === 'test' ||
+    process.env.NODE_ENV === 'test' ||
+    ENV.DISABLE_WORKERS ||
+    process.env.DISABLE_WORKERS === 'true'
+  ) {
+    if (notificationDispatcherHandler && data.recipientId) {
+      try {
+        await notificationDispatcherHandler(data);
+      } catch (err: any) {
+        logger.warn({ err: err?.message, type: data.type }, 'Inline notification dispatch failed');
+      }
+    }
     return;
   }
   try {

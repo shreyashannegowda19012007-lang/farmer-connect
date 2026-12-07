@@ -5,6 +5,7 @@ import {
   PaymentStatus,
   PayoutStatus,
   ReconciliationStatus,
+  RefundReason,
   RefundStatus,
   Role,
 } from '@prisma/client';
@@ -46,9 +47,7 @@ export class ReconciliationService {
               status: { in: [RefundStatus.INITIATED, RefundStatus.PROCESSING, RefundStatus.PROCESSED] },
             },
           },
-          farmerPayouts: {
-            where: { status: { not: PayoutStatus.REVERSED } },
-          },
+          farmerPayouts: true,
         },
       }),
       prisma.escrowLedger.findMany(),
@@ -102,11 +101,23 @@ export class ReconciliationService {
 
       if (released) {
         totalEscrowReleasedPaise += released.amount;
-        const expectedReleasable = locked ? locked.amount - payment.refundedAmountPaise : 0;
-        if (!locked || released.amount !== expectedReleasable) {
-          discrepancyPaise += Math.abs(released.amount - expectedReleasable);
+
+        // Distinguish pre-release refunds (already deducted before ESCROW_RELEASED) from
+        // post-release DISPUTE_RESOLUTION refunds that reverse/reduce held payouts afterward.
+        const postReleaseDisputeRefundPaise = payment.refunds
+          .filter(
+            r =>
+              r.reason === RefundReason.DISPUTE_RESOLUTION &&
+              r.createdAt.getTime() > released.createdAt.getTime()
+          )
+          .reduce((s, r) => s + r.amountPaise, 0);
+        const preReleaseRefundPaise = payment.refundedAmountPaise - postReleaseDisputeRefundPaise;
+
+        const expectedAtRelease = locked ? locked.amount - preReleaseRefundPaise : 0;
+        if (!locked || released.amount !== expectedAtRelease) {
+          discrepancyPaise += Math.abs(released.amount - expectedAtRelease);
           discrepancies.push(
-            `Payment ${payment.id}: ESCROW_RELEASED (${released.amount}) !== locked - refunded (${expectedReleasable})`
+            `Payment ${payment.id}: ESCROW_RELEASED (${released.amount}) !== locked - pre-release refunded (${expectedAtRelease})`
           );
         }
         if (
@@ -119,17 +130,34 @@ export class ReconciliationService {
           );
         }
 
-        const payout = payment.farmerPayouts[0];
-        if (!payout) {
-          discrepancyPaise += released.amount;
-          discrepancies.push(
-            `Payment ${payment.id}: ESCROW_RELEASED missing corresponding FarmerPayout record`
-          );
-        } else if (payout.grossAmountPaise !== released.amount) {
-          discrepancyPaise += Math.abs(payout.grossAmountPaise - released.amount);
-          discrepancies.push(
-            `Payment ${payment.id}: FarmerPayout gross ${payout.grossAmountPaise} !== ESCROW_RELEASED ${released.amount}`
-          );
+        const activePayout = payment.farmerPayouts.find(p => p.status !== PayoutStatus.REVERSED);
+        const reversedPayout = payment.farmerPayouts.find(p => p.status === PayoutStatus.REVERSED);
+        const expectedRemainingGross = Math.max(0, released.amount - postReleaseDisputeRefundPaise);
+
+        if (expectedRemainingGross === 0 && postReleaseDisputeRefundPaise > 0) {
+          if (activePayout) {
+            discrepancyPaise += activePayout.grossAmountPaise;
+            discrepancies.push(
+              `Payment ${payment.id}: Expected REVERSED payout after full dispute refund, found ${activePayout.status}`
+            );
+          } else if (!reversedPayout) {
+            discrepancyPaise += released.amount;
+            discrepancies.push(
+              `Payment ${payment.id}: Post-release full dispute refund missing REVERSED FarmerPayout`
+            );
+          }
+        } else {
+          if (!activePayout) {
+            discrepancyPaise += expectedRemainingGross;
+            discrepancies.push(
+              `Payment ${payment.id}: ESCROW_RELEASED missing corresponding FarmerPayout record`
+            );
+          } else if (activePayout.grossAmountPaise !== expectedRemainingGross) {
+            discrepancyPaise += Math.abs(activePayout.grossAmountPaise - expectedRemainingGross);
+            discrepancies.push(
+              `Payment ${payment.id}: FarmerPayout gross ${activePayout.grossAmountPaise} !== net released ${expectedRemainingGross}`
+            );
+          }
         }
       }
 
@@ -161,7 +189,15 @@ export class ReconciliationService {
       }
 
       if (payment.status === PaymentStatus.REFUNDED) {
-        if (locked && !cancelled) {
+        const hasDisputePostReleaseReversal =
+          Boolean(released) &&
+          payment.refunds.some(
+            r =>
+              r.reason === RefundReason.DISPUTE_RESOLUTION &&
+              r.createdAt.getTime() > released!.createdAt.getTime()
+          ) &&
+          payment.farmerPayouts.some(p => p.status === PayoutStatus.REVERSED);
+        if (locked && !cancelled && !hasDisputePostReleaseReversal) {
           discrepancyPaise += locked.amount;
           discrepancies.push(
             `Payment ${payment.id}: REFUNDED with locked escrow missing ESCROW_CANCELLED`

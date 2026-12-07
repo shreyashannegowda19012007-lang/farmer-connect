@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { QrCode, ShieldCheck } from 'lucide-react';
+import { MessageCircle, QrCode, ShieldAlert, ShieldCheck, Star } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
-import { Role, Order, HandoverPass } from '../../types';
+import { DisputeReasonType, Role, Order, HandoverPass } from '../../types';
 import { PaymentWidget } from '../PaymentWidget';
 import { QrCodeSvg } from '../QrCodeSvg';
+import { OrderChatPanel } from '../OrderChatPanel';
 
 export function OrdersView({
   orders,
   role,
+  currentUserId,
   loading,
   onAdvanceStatus,
   onCancelOrder,
@@ -16,6 +18,7 @@ export function OrdersView({
 }: {
   orders: Order[];
   role: Role;
+  currentUserId?: string;
   loading: boolean;
   onAdvanceStatus: (orderId: string, currentStatus: string, targetStatus?: string) => void;
   onCancelOrder: (orderId: string) => void;
@@ -29,6 +32,16 @@ export function OrdersView({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [localError, setLocalError] = useState('');
   const [localSuccess, setLocalSuccess] = useState('');
+
+  // Phase 5 interactive panels & modals
+  const [chatOrder, setChatOrder] = useState<Order | null>(null);
+  const [reviewOrder, setReviewOrder] = useState<Order | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [disputeOrder, setDisputeOrder] = useState<Order | null>(null);
+  const [disputeReason, setDisputeReason] = useState<DisputeReasonType>('QUALITY_MISMATCH');
+  const [disputeDesc, setDisputeDesc] = useState('');
+  const [disputeRefundInr, setDisputeRefundInr] = useState('');
 
   const handleLoadPickupPass = async (orderId: string) => {
     setLocalError('');
@@ -87,6 +100,61 @@ export function OrdersView({
       await onOrderMutated?.();
     } catch (e: any) {
       setLocalError(e.message || 'Failed to mark order as no-show');
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleSubmitReview = async () => {
+    if (!reviewOrder) return;
+    setLocalError('');
+    setLocalSuccess('');
+    setActionBusyId(reviewOrder.id);
+    try {
+      await apiFetch(`/orders/${reviewOrder.id}/reviews`, {
+        method: 'POST',
+        data: {
+          rating: reviewRating,
+          comment: reviewComment.trim() || undefined,
+        },
+      });
+      setLocalSuccess(`Submitted ${reviewRating}-star verified review for ${reviewOrder.produce?.crop || 'order'}.`);
+      setReviewOrder(null);
+      setReviewComment('');
+      setReviewRating(5);
+      await onOrderMutated?.();
+    } catch (e: any) {
+      setLocalError(e.message || 'Failed to submit review');
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleOpenDispute = async () => {
+    if (!disputeOrder) return;
+    setLocalError('');
+    setLocalSuccess('');
+    setActionBusyId(disputeOrder.id);
+    try {
+      const requestedRefundPaise = disputeRefundInr.trim()
+        ? Math.round(Number(disputeRefundInr) * 100)
+        : undefined;
+      const res = await apiFetch(`/orders/${disputeOrder.id}/disputes`, {
+        method: 'POST',
+        data: {
+          reason: disputeReason,
+          description: disputeDesc.trim(),
+          ...(requestedRefundPaise ? { requestedRefundPaise } : {}),
+        },
+      });
+      const code = res.data?.dispute?.disputeCode || 'Dispute';
+      setLocalSuccess(`${code} opened and any scheduled payout has been placed ON_HOLD.`);
+      setDisputeOrder(null);
+      setDisputeDesc('');
+      setDisputeRefundInr('');
+      await onOrderMutated?.();
+    } catch (e: any) {
+      setLocalError(e.message || 'Failed to open dispute');
     } finally {
       setActionBusyId(null);
     }
@@ -296,6 +364,50 @@ export function OrdersView({
                         </button>
                       </div>
                     )}
+
+                    {/* Phase 5: Order Chat, Verified Rating & Dispute actions */}
+                    <div style={{ marginTop: 8, display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn light"
+                        style={{ fontSize: 11, padding: '4px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        onClick={() => setChatOrder(o)}
+                      >
+                        <MessageCircle size={12} /> Order Chat
+                      </button>
+
+                      {role !== 'ADMIN' && ['DELIVERED', 'PICKED_UP'].includes(o.status) && (
+                        <button
+                          type="button"
+                          className="btn light"
+                          style={{ fontSize: 11, padding: '4px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          onClick={() => {
+                            setReviewRating(5);
+                            setReviewComment('');
+                            setReviewOrder(o);
+                          }}
+                        >
+                          <Star size={12} /> Rate Order
+                        </button>
+                      )}
+
+                      {role !== 'ADMIN' &&
+                        ['CONFIRMED', 'PROCESSING', 'IN_TRANSIT', 'READY_FOR_PICKUP', 'DELIVERED', 'PICKED_UP', 'NO_SHOW'].includes(o.status) && (
+                          <button
+                            type="button"
+                            className="btn light"
+                            style={{ fontSize: 11, padding: '4px 9px', color: '#9a3412', borderColor: '#fed7aa', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            onClick={() => {
+                              setDisputeReason('QUALITY_MISMATCH');
+                              setDisputeDesc('');
+                              setDisputeRefundInr('');
+                              setDisputeOrder(o);
+                            }}
+                          >
+                            <ShieldAlert size={12} /> Raise Dispute
+                          </button>
+                        )}
+                    </div>
                   </div>
                 </div>
 
@@ -401,6 +513,117 @@ export function OrdersView({
           })
         )}
       </div>
+
+      {/* Real-time Order Chat & Masked Call Drawer */}
+      {chatOrder && (
+        <OrderChatPanel
+          order={chatOrder}
+          currentUserId={currentUserId}
+          onClose={() => setChatOrder(null)}
+        />
+      )}
+
+      {/* Rate Order Modal */}
+      {reviewOrder && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Rate Completed Order">
+          <div className="modal-box" style={{ maxWidth: 440, width: '92%' }}>
+            <h3 style={{ marginTop: 0 }}>Rate Completed Order</h3>
+            <p className="muted" style={{ fontSize: 13 }}>
+              {reviewOrder.produce?.crop || 'Order'} · #{reviewOrder.id.slice(0, 8)}
+            </p>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+              {[1, 2, 3, 4, 5].map(star => (
+                <button
+                  key={star}
+                  type="button"
+                  className={reviewRating === star ? 'btn' : 'btn light'}
+                  style={{ padding: '6px 10px' }}
+                  onClick={() => setReviewRating(star)}
+                >
+                  {star} ★
+                </button>
+              ))}
+            </div>
+            <textarea
+              aria-label="Review comment"
+              rows={3}
+              placeholder="Share produce quality, weight accuracy, or handover punctuality..."
+              value={reviewComment}
+              onChange={e => setReviewComment(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+              <button type="button" className="btn light" onClick={() => setReviewOrder(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={actionBusyId === reviewOrder.id}
+                onClick={handleSubmitReview}
+              >
+                {actionBusyId === reviewOrder.id ? 'Submitting...' : 'Submit Rating'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Raise Dispute Modal */}
+      {disputeOrder && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Raise Order Dispute">
+          <div className="modal-box" style={{ maxWidth: 480, width: '92%' }}>
+            <h3 style={{ marginTop: 0 }}>Raise Order Dispute</h3>
+            <p className="muted" style={{ fontSize: 13 }}>
+              Opening a dispute holds any scheduled farmer payout automatically until Admin Operations reviews both sides.
+            </p>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <select
+                aria-label="Dispute reason"
+                value={disputeReason}
+                onChange={e => setDisputeReason(e.target.value as DisputeReasonType)}
+              >
+                <option value="QUALITY_MISMATCH">Quality Mismatch</option>
+                <option value="QUANTITY_SHORTAGE">Quantity Shortage</option>
+                <option value="DAMAGED_PRODUCE">Damaged Produce</option>
+                <option value="LATE_PICKUP">Late Pickup / Delay</option>
+                <option value="NO_SHOW_DISPUTE">No-Show Dispute</option>
+                <option value="PAYMENT_ISSUE">Payment Issue</option>
+                <option value="HARASSMENT">Harassment / Misconduct</option>
+                <option value="OTHER">Other</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                step="0.01"
+                aria-label="Requested refund INR"
+                placeholder="Requested refund amount in ₹ (optional)"
+                value={disputeRefundInr}
+                onChange={e => setDisputeRefundInr(e.target.value)}
+              />
+              <textarea
+                aria-label="Dispute description"
+                rows={3}
+                placeholder="Describe the issue clearly (at least 10 characters)..."
+                value={disputeDesc}
+                onChange={e => setDisputeDesc(e.target.value)}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+              <button type="button" className="btn light" onClick={() => setDisputeOrder(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={actionBusyId === disputeOrder.id || disputeDesc.trim().length < 10}
+                onClick={handleOpenDispute}
+              >
+                {actionBusyId === disputeOrder.id ? 'Submitting...' : 'Submit Dispute'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

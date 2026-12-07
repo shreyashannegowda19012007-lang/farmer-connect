@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
-  BarChart3, Box, Check, ClipboardList, FileText, Landmark, Leaf,
-  LineChart, LogOut, Menu, Navigation, ScanLine, ShoppingCart,
+  BarChart3, Box, Check, ClipboardList, FileText, Landmark, Leaf, LifeBuoy,
+  LineChart, LogOut, Menu, Navigation, ScanLine, ShieldAlert, ShoppingCart,
   Sprout, Users, X, AlertCircle, ShieldCheck, UserCheck
 } from 'lucide-react';
 import { apiFetch, apiUpload, clearRefreshToken, clearToken, getToken, logoutSession, setUnauthorizedHandler } from './lib/api';
@@ -33,6 +33,9 @@ import { TravellerTripsView } from './components/views/TravellerTripsView';
 import { TravellerCartView } from './components/views/TravellerCartView';
 import { AdminSettlementsView } from './components/views/AdminSettlementsView';
 import { InvoicesAndPayoutsView } from './components/views/InvoicesAndPayoutsView';
+import { SupportView } from './components/views/SupportView';
+import { AdminOpsConsoleView } from './components/views/AdminOpsConsoleView';
+import { NotificationBell } from './components/NotificationBell';
 
 interface NavItem {
   key: string;
@@ -48,6 +51,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
+    { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
@@ -60,6 +64,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.matches', label: 'Market Demand (Matches)', path: '/matches' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
+    { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.forecast', label: 'AI Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
@@ -70,6 +75,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.reqMatches', label: 'Requirements & Matches', path: '/matches' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
+    { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
   ],
   ADMIN: [
@@ -80,6 +86,8 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.adminSettlements', label: 'Settlements & Reconciliation', path: '/admin/settlements' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
     { key: 'nav.adminKyc', label: 'Farmer KYC Queue', path: '/admin/kyc' },
+    { key: 'nav.adminOps', label: 'Operations Console', path: '/admin/ops' },
+    { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
     { key: 'nav.adminForecast', label: 'Demand & Forecast', path: '/forecast' },
     { key: 'nav.price', label: 'Price Intelligence', path: '/price' },
     { key: 'nav.quality', label: 'Quality Check', path: '/quality' },
@@ -90,6 +98,7 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { key: 'nav.cart', label: 'Route Cart & Booking', path: '/cart' },
     { key: 'nav.orders', label: 'Orders & Tracking', path: '/orders' },
     { key: 'nav.invoices', label: 'Invoices & Payouts', path: '/invoices' },
+    { key: 'nav.support', label: 'Disputes & Support', path: '/support' },
   ],
 };
 
@@ -105,6 +114,8 @@ const icons: Record<string, typeof Box> = {
   '/orders': ClipboardList,
   '/escrow': ShieldCheck,
   '/admin/settlements': Landmark,
+  '/admin/ops': ShieldAlert,
+  '/support': LifeBuoy,
   '/invoices': FileText,
   '/admin/kyc': ShieldCheck,
   '/forecast': LineChart,
@@ -562,6 +573,7 @@ function DashboardShell({
             </div>
           </div>
           <div className="topright" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <NotificationBell userId={user.id} />
             <select
               aria-label="Language"
               value={lang}
@@ -715,6 +727,7 @@ function DashboardShell({
                 <OrdersView
                   orders={orders}
                   role={role}
+                  currentUserId={user.id}
                   loading={loading}
                   onAdvanceStatus={handleAdvanceStatus}
                   onCancelOrder={handleCancelOrder}
@@ -753,6 +766,22 @@ function DashboardShell({
             element={
               <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'TRAVELLER', 'ADMIN']}>
                 <InvoicesAndPayoutsView role={role} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/support"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['FARMER', 'FPO', 'BUYER', 'TRAVELLER', 'ADMIN']}>
+                <SupportView orders={orders} />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/admin/ops"
+            element={
+              <RoleRoute userRole={role} allowedRoles={['ADMIN']}>
+                <AdminOpsConsoleView />
               </RoleRoute>
             }
           />

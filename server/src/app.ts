@@ -12,6 +12,7 @@ import { attachSentryErrorHandler, captureError, initSentry } from './config/sen
 import { requestIdMiddleware } from './infra/middleware/requestId';
 import { authenticate, authorize } from './infra/middleware/auth';
 import {
+  registerNotificationDispatcher,
   registerPayoutExecutor,
   registerReconciliationExecutor,
   registerReservationSweeper,
@@ -37,6 +38,22 @@ import tripsRoutes, { travellerProfileRouter } from './modules/trips/trips.route
 import { bookingsRouter, cartRouter } from './modules/bookings/bookings.routes';
 import { bookingsService } from './modules/bookings/bookings.service';
 import handoverRoutes from './modules/handover/handover.routes';
+import chatRoutes from './modules/chat/chat.routes';
+import notificationsRoutes from './modules/notifications/notifications.routes';
+import { notificationsService } from './modules/notifications/notifications.service';
+import {
+  adminTrustRouter,
+  orderReviewsRouter,
+  reportsRouter,
+  userReviewsRouter,
+} from './modules/trust/trust.routes';
+import {
+  adminDisputesRouter,
+  disputesRouter,
+  orderDisputesRouter,
+} from './modules/disputes/disputes.routes';
+import { adminSupportRouter, supportRouter } from './modules/support/support.routes';
+import adminOpsRoutes from './modules/admin/adminOps.routes';
 import webhooksRoutes from './modules/webhooks/webhooks.routes';
 import {
   adminSettlementsRouter,
@@ -55,6 +72,7 @@ export function createApp() {
   registerReservationSweeper(() => bookingsService.sweepExpiredReservations());
   registerPayoutExecutor(payoutId => payoutService.executePayoutTransfer(payoutId));
   registerReconciliationExecutor(triggeredBy => reconciliationService.runDailyReconciliation(triggeredBy));
+  registerNotificationDispatcher(data => notificationsService.dispatchNotification(data));
 
   if (ENV.TRUST_PROXY) {
     app.set('trust proxy', 1);
@@ -71,7 +89,7 @@ export function createApp() {
           scriptSrc: ["'self'"],
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:', 'http://localhost:*', 'http://127.0.0.1:*'],
-          connectSrc: ["'self'"],
+          connectSrc: ["'self'", 'ws:', 'wss:', 'http://localhost:*', 'http://127.0.0.1:*'],
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],
         },
@@ -129,9 +147,13 @@ export function createApp() {
   // Domain routes
   app.use('/api/auth', authRoutes);
   app.use('/api/users', userRoutes);
+  app.use('/api/users', userReviewsRouter);
   app.use('/api/produce', produceRoutes);
   app.use('/api/requirements', requirementRoutes);
   app.use('/api/orders', handoverRoutes);
+  app.use('/api/orders', chatRoutes);
+  app.use('/api/orders', orderReviewsRouter);
+  app.use('/api/orders', orderDisputesRouter);
   app.use('/api/orders', orderRoutes);
   app.use('/api/matches', matchRoutes);
   app.use('/api/payments', paymentRoutes);
@@ -144,9 +166,17 @@ export function createApp() {
   app.use('/api/media', mediaRoutes);
   app.use('/api/farmers', farmersRoutes);
   app.use('/api/fpo', fpoRoutes);
+  app.use('/api/notifications', notificationsRoutes);
+  app.use('/api/reports', reportsRouter);
+  app.use('/api/disputes', disputesRouter);
+  app.use('/api/support', supportRouter);
   app.use('/api/invoices', invoicesRouter);
   app.use('/api/payouts', payoutsRouter);
+  app.use('/api/admin/disputes', adminDisputesRouter);
+  app.use('/api/admin/support', adminSupportRouter);
   app.use('/api/admin', adminSettlementsRouter);
+  app.use('/api/admin', adminTrustRouter);
+  app.use('/api/admin', adminOpsRoutes);
   app.use('/api/admin/kyc', adminKycRoutes);
   app.use('/api/admin/audit-logs', auditRoutes);
   app.use('/api/health', healthRoutes);

@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Farmer Connect API
-  version: 1.4.0
+  version: 1.5.0
   description: |
-    Farmer Connect supply-chain, highway route-pickup, and payments/escrow/settlements API (Phase 4 on PostgreSQL + PostGIS + Redis foundation).
+    Farmer Connect supply-chain, highway route-pickup, payments/settlements, and Phase 5 communication, trust & operations API (Socket.IO Order Chat with PII masking, Masked Calling, Multi-Channel Notifications, Verified Reviews & Abuse Reporting, Disputes + Payout Holds, Support Ticketing, and Admin Ops v2).
     When `PAYMENT_PROVIDER=mock` or `RAZORPAY_MODE=test`, payments run in Simulation / Test Mode; live funds require explicit `PAYMENT_PROVIDER=razorpay` + `RAZORPAY_MODE=live` credentials.
 servers:
   - url: http://localhost:3001
@@ -78,6 +78,30 @@ components:
     KycDocumentStatus:
       type: string
       enum: [UPLOADED, VERIFIED, REJECTED]
+    ChatRoomStatus:
+      type: string
+      enum: [ACTIVE, CLOSED, ARCHIVED]
+    NotificationChannel:
+      type: string
+      enum: [PUSH, SMS, WHATSAPP, EMAIL, IN_APP]
+    NotificationStatus:
+      type: string
+      enum: [QUEUED, SENT, DELIVERED, FAILED, READ]
+    DisputeReason:
+      type: string
+      enum: [QUALITY_MISMATCH, QUANTITY_SHORTAGE, NO_SHOW_DISPUTE, LATE_PICKUP, PAYMENT_ISSUE, DAMAGED_PRODUCE, HARASSMENT, OTHER]
+    DisputeStatus:
+      type: string
+      enum: [OPEN, UNDER_REVIEW, AWAITING_EVIDENCE, RESOLVED_REFUND_FULL, RESOLVED_REFUND_PARTIAL, RESOLVED_PAYOUT_RELEASED, DISMISSED]
+    SupportTicketPriority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH, URGENT]
+    SupportTicketStatus:
+      type: string
+      enum: [OPEN, IN_PROGRESS, WAITING_ON_USER, RESOLVED, CLOSED]
+    AbuseReportStatus:
+      type: string
+      enum: [OPEN, REVIEWING, ACTION_TAKEN, DISMISSED]
     AuditAction:
       type: string
       enum:
@@ -131,6 +155,20 @@ components:
         - SETTLEMENT_GENERATED
         - RECONCILIATION_RUN
         - RECONCILIATION_DISCREPANCY
+        - CHAT_MESSAGE_FLAGGED
+        - MASKED_CALL_INITIATED
+        - REVIEW_CREATED
+        - REVIEW_MODERATED
+        - ABUSE_REPORT_CREATED
+        - DISPUTE_OPENED
+        - DISPUTE_UPDATED
+        - DISPUTE_RESOLVED
+        - SUPPORT_TICKET_CREATED
+        - SUPPORT_TICKET_UPDATED
+        - USER_SUSPENDED
+        - USER_REACTIVATED
+        - PAYOUT_HELD
+        - PAYOUT_APPROVED
     ErrorResponse:
       type: object
       required: [success, message]
@@ -1491,3 +1529,443 @@ paths:
       responses:
         '200': { description: Recent reconciliation runs }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/orders/{orderId}/chat:
+    get:
+      summary: Get or initialize order-bound chat room and paginated messages
+      tags: [Chat]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Order chat room and message list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/orders/{orderId}/chat/messages:
+    post:
+      summary: Send order chat message with automated PII redaction (phones/emails masked)
+      tags: [Chat]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string }
+                attachmentUrl: { type: string }
+      responses:
+        '201': { description: Message sent }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/orders/{orderId}/chat/read:
+    post:
+      summary: Mark counterparty messages in an order chat room as read
+      tags: [Chat]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Read receipts updated }
+  /api/orders/{orderId}/masked-call:
+    post:
+      summary: Initiate a privacy-preserving masked bridge call between order participants (max 5/hr)
+      tags: [Chat]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Virtual bridge number generated without exposing raw phones }
+        '429': { description: Rate limit exceeded }
+  /api/notifications/mine:
+    get:
+      summary: List user notification inbox and unread badge count
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Notifications inbox }
+  /api/notifications/{id}/read:
+    patch:
+      summary: Mark a single notification as READ
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Notification marked read }
+  /api/notifications/read-all:
+    post:
+      summary: Mark all unread notifications for the signed-in user as READ
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: All notifications marked read }
+  /api/notifications/preferences:
+    get:
+      summary: Fetch channel preferences (push/SMS/WhatsApp/email and quiet hours)
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Notification preferences }
+    put:
+      summary: Update channel preferences for the signed-in user
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pushEnabled: { type: boolean }
+                smsEnabled: { type: boolean }
+                whatsappEnabled: { type: boolean }
+                emailEnabled: { type: boolean }
+                quietHoursStart: { type: integer, nullable: true }
+                quietHoursEnd: { type: integer, nullable: true }
+      responses:
+        '200': { description: Updated preferences }
+  /api/notifications/devices:
+    post:
+      summary: Register or refresh a device FCM token for push notifications
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, fcmToken]
+              properties:
+                platform: { type: string, enum: [ANDROID, IOS, WEB] }
+                fcmToken: { type: string }
+      responses:
+        '201': { description: Device registered }
+  /api/notifications/devices/{token}:
+    delete:
+      summary: Deactivate an FCM device token
+      tags: [Notifications]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: token, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Device deactivated }
+  /api/orders/{orderId}/reviews:
+    get:
+      summary: Fetch reviews associated with a specific order
+      tags: [Reviews]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Order reviews list }
+    post:
+      summary: Submit a verified 1-5 star rating after order DELIVERED or PICKED_UP completion
+      tags: [Reviews]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                comment: { type: string }
+                tags: { type: array, items: { type: string } }
+      responses:
+        '201': { description: Verified review created and user aggregate recomputed }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/users/{userId}/reviews:
+    get:
+      summary: Public non-hidden rating aggregate and reviews for a farmer, FPO, or buyer
+      tags: [Reviews]
+      parameters:
+        - { in: path, name: userId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Public reviews summary }
+  /api/reports:
+    post:
+      summary: Report abusive user, chat message, review, or order behavior
+      tags: [Trust]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, details]
+              properties:
+                reportedUserId: { type: string, format: uuid }
+                orderId: { type: string, format: uuid }
+                reviewId: { type: string, format: uuid }
+                chatMessageId: { type: string, format: uuid }
+                category: { type: string }
+                details: { type: string }
+      responses:
+        '201': { description: Abuse report logged }
+  /api/orders/{orderId}/disputes:
+    post:
+      summary: Open an order dispute (automatically places any scheduled FarmerPayout ON_HOLD)
+      tags: [Disputes]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, description]
+              properties:
+                reason: { $ref: '#/components/schemas/DisputeReason' }
+                description: { type: string }
+                requestedRefundPaise: { type: integer, minimum: 1 }
+                evidenceUrls: { type: array, items: { type: string } }
+      responses:
+        '201': { description: Dispute opened and payout held }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/disputes/mine:
+    get:
+      summary: List disputes raised by or against the current user
+      tags: [Disputes]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: User disputes list }
+  /api/disputes/{id}:
+    get:
+      summary: Inspect single dispute with timeline and linked payout status
+      tags: [Disputes]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Dispute detail }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/disputes/{id}/evidence:
+    post:
+      summary: Append evidence URLs or participant note to an open dispute
+      tags: [Disputes]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Evidence attached }
+  /api/support/tickets:
+    post:
+      summary: Create a support help ticket (sequential SUP-YYYY-NNNNN)
+      tags: [Support]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, category, body]
+              properties:
+                subject: { type: string }
+                category: { type: string }
+                priority: { $ref: '#/components/schemas/SupportTicketPriority' }
+                orderId: { type: string, format: uuid }
+                disputeId: { type: string, format: uuid }
+                body: { type: string }
+      responses:
+        '201': { description: Support ticket created }
+  /api/support/tickets/mine:
+    get:
+      summary: List signed-in user support tickets
+      tags: [Support]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Support tickets list }
+  /api/support/tickets/{id}:
+    get:
+      summary: Get support ticket thread (internal notes filtered for non-Admin users)
+      tags: [Support]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Support ticket details }
+  /api/support/tickets/{id}/messages:
+    post:
+      summary: Reply to a support ticket
+      tags: [Support]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string }
+                isInternalNote: { type: boolean }
+      responses:
+        '201': { description: Support message recorded }
+  /api/admin/disputes:
+    get:
+      summary: Admin Dispute Desk filterable queue (ADMIN only)
+      tags: [Admin, Disputes]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Admin dispute queue }
+  /api/admin/disputes/{id}/assign:
+    patch:
+      summary: Assign dispute to Admin operator (ADMIN only)
+      tags: [Admin, Disputes]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Dispute assigned }
+  /api/admin/disputes/{id}/notes:
+    post:
+      summary: Add public or internal Admin investigation note to dispute timeline (ADMIN only)
+      tags: [Admin, Disputes]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Note appended }
+  /api/admin/disputes/{id}/resolve:
+    post:
+      summary: Atomically resolve dispute (full/partial refund, release payout, or dismiss) keeping reconciliation balanced (ADMIN only)
+      tags: [Admin, Disputes]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution, resolutionNotes]
+              properties:
+                resolution: { $ref: '#/components/schemas/DisputeStatus' }
+                refundAmountPaise: { type: integer, minimum: 1 }
+                resolutionNotes: { type: string }
+                releasePayoutNow: { type: boolean }
+      responses:
+        '200': { description: Dispute resolved and financial adjustments executed }
+  /api/admin/support/tickets:
+    get:
+      summary: Admin Support Desk ticket queue (ADMIN only)
+      tags: [Admin, Support]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Admin support ticket queue }
+  /api/admin/support/tickets/{id}:
+    patch:
+      summary: Update support ticket status, priority, or assignee (ADMIN only)
+      tags: [Admin, Support]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Support ticket updated }
+  /api/admin/ops/overview:
+    get:
+      summary: Real-time DB operations metrics for Admin Console v2 (ADMIN only)
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Operational overview counts and GMV }
+  /api/admin/users:
+    get:
+      summary: Filterable User directory with suspension and rating status (ADMIN only)
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: User directory }
+  /api/admin/users/{id}/suspend:
+    patch:
+      summary: Suspend user account and immediately revoke active refresh tokens (ADMIN only)
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: User suspended }
+  /api/admin/users/{id}/reactivate:
+    patch:
+      summary: Reactivate a suspended user account (ADMIN only)
+      tags: [Admin]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: User reactivated }
+  /api/admin/payouts/{id}/hold:
+    post:
+      summary: Place an unreleased FarmerPayout ON_HOLD manually (ADMIN only)
+      tags: [Admin, Payouts]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payout placed ON_HOLD }
+  /api/admin/payouts/{id}/approve:
+    post:
+      summary: Unhold and optionally trigger transfer on an ON_HOLD payout once no disputes remain OPEN (ADMIN only)
+      tags: [Admin, Payouts]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Payout approved }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/admin/reviews:
+    get:
+      summary: List all reviews for moderation inspection (ADMIN only)
+      tags: [Admin, Reviews]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: All reviews list }
+  /api/admin/reviews/{id}/moderate:
+    patch:
+      summary: Hide or restore a review and recompute recipient rating aggregate (ADMIN only)
+      tags: [Admin, Reviews]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Review moderated and rating recomputed }
+  /api/admin/reports:
+    get:
+      summary: List submitted abuse reports (ADMIN only)
+      tags: [Admin, Trust]
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { description: Abuse reports list }
+  /api/admin/reports/{id}:
+    patch:
+      summary: Resolve or dismiss an abuse report (ADMIN only)
+      tags: [Admin, Trust]
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Abuse report updated }

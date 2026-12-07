@@ -13,7 +13,7 @@ import { prisma } from '../../infra/prisma';
 import { auditService } from '../audit/audit.service';
 import { calculateFeeBreakdown } from '../payments/feeCalculator';
 import { getPaymentProvider } from '../payments/providers/paymentProviderFactory';
-import { enqueuePayoutTransfer } from '../../infra/queues';
+import { enqueueNotification, enqueuePayoutTransfer } from '../../infra/queues';
 import { invoiceService } from './invoice.service';
 
 function csvSafeCell(value: unknown): string {
@@ -85,6 +85,14 @@ export class PayoutService {
       },
     });
 
+    const openDispute = await tx.dispute.findFirst({
+      where: {
+        orderId: params.orderId,
+        status: { in: ['OPEN', 'UNDER_REVIEW', 'AWAITING_EVIDENCE'] },
+      },
+      select: { disputeCode: true },
+    });
+
     const payout = await tx.farmerPayout.create({
       data: {
         orderId: params.orderId,
@@ -96,7 +104,10 @@ export class PayoutService {
         platformFeePaise: fees.platformFeePaise,
         gstOnFeePaise: fees.gstOnFeePaise,
         netPayoutPaise: fees.netFarmerPayoutPaise,
-        status: PayoutStatus.SCHEDULED,
+        status: openDispute ? PayoutStatus.ON_HOLD : PayoutStatus.SCHEDULED,
+        failureReason: openDispute
+          ? `Held automatically by open dispute ${openDispute.disputeCode}`
+          : null,
         scheduledFor: new Date(),
       },
     });
@@ -119,7 +130,13 @@ export class PayoutService {
    * Executes a scheduled/failed payout transfer via configured PaymentProvider
    * (Razorpay Route linked account transfer or deterministic mock transfer).
    */
-  async executePayoutTransfer(payoutId: string, actorId?: string, actorRole?: Role, req?: Request) {
+  async executePayoutTransfer(
+    payoutId: string,
+    actorId?: string,
+    actorRole?: Role,
+    req?: Request,
+    options?: { allowUnhold?: boolean }
+  ) {
     const payout = await prisma.farmerPayout.findUnique({
       where: { id: payoutId },
       include: {
@@ -149,6 +166,20 @@ export class PayoutService {
       throw new Error('ORDER_NOT_COMPLETED');
     }
 
+    const activeDisputesCount = await prisma.dispute.count({
+      where: {
+        orderId: payout.orderId,
+        status: { in: ['OPEN', 'UNDER_REVIEW', 'AWAITING_EVIDENCE'] },
+      },
+    });
+    if (activeDisputesCount > 0) {
+      throw new Error('PAYOUT_HELD_BY_DISPUTE');
+    }
+
+    if (payout.status === PayoutStatus.ON_HOLD && !options?.allowUnhold) {
+      throw new Error('PAYOUT_ON_HOLD');
+    }
+
     const provider = getPaymentProvider();
     const linkedAccount = payout.farmer.farmerProfile?.razorpayLinkedAccountId;
 
@@ -166,10 +197,14 @@ export class PayoutService {
       return held;
     }
 
+    const allowedStatuses = options?.allowUnhold
+      ? [PayoutStatus.SCHEDULED, PayoutStatus.FAILED, PayoutStatus.ON_HOLD]
+      : [PayoutStatus.SCHEDULED, PayoutStatus.FAILED];
+
     const claimed = await prisma.farmerPayout.updateMany({
       where: {
         id: payout.id,
-        status: { in: [PayoutStatus.SCHEDULED, PayoutStatus.FAILED, PayoutStatus.ON_HOLD] },
+        status: { in: allowedStatuses },
       },
       data: {
         status: PayoutStatus.PROCESSING,
@@ -224,6 +259,16 @@ export class PayoutService {
         },
         req,
       });
+
+      if (transferred.status === PayoutStatus.TRANSFERRED) {
+        await enqueueNotification({
+          type: 'PAYOUT_TRANSFERRED',
+          orderId: transferred.orderId,
+          recipientId: transferred.farmerId,
+          message: `Net settlement of Rs ${(transferred.netPayoutPaise / 100).toFixed(2)} has been transferred.`,
+          payload: { payoutId: transferred.id, netPayoutPaise: transferred.netPayoutPaise },
+        });
+      }
 
       return transferred;
     } catch (err: any) {
