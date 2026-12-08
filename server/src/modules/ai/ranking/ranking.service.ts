@@ -1,4 +1,8 @@
 import { prisma } from '../../../infra/prisma';
+import { getRedisClient } from '../../../infra/redis';
+
+const BENCHMARK_CACHE_KEY = 'cache:crop-benchmarks:30d';
+const BENCHMARK_CACHE_TTL_SEC = 120;
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -35,27 +39,52 @@ export class RankingService {
     const map = new Map<string, number>();
     if (clean.length === 0) return map;
 
-    const since = new Date(Date.now() - 30 * 86400_000);
-    const points = await prisma.marketPricePoint.findMany({
-      where: { recordedDate: { gte: since } },
-      orderBy: { recordedDate: 'desc' },
-      select: { crop: true, pricePaisePerKg: true },
-      take: 1500,
-    });
-
-    const buckets = new Map<string, number[]>();
-    for (const pt of points) {
-      const k = pt.crop.trim().toLowerCase();
-      if (!clean.includes(k)) continue;
-      const arr = buckets.get(k) || [];
-      arr.push(pt.pricePaisePerKg);
-      buckets.set(k, arr);
+    const redis = getRedisClient();
+    let cachedAll: Record<string, number> | null = null;
+    try {
+      const raw = await redis.get(BENCHMARK_CACHE_KEY);
+      if (raw) {
+        cachedAll = JSON.parse(raw) as Record<string, number>;
+      }
+    } catch {
+      cachedAll = null;
     }
 
-    for (const [k, vals] of buckets.entries()) {
-      const sorted = [...vals].sort((a, b) => a - b);
-      const mid = sorted[Math.floor(sorted.length / 2)];
-      map.set(k, mid / 100);
+    if (!cachedAll) {
+      const since = new Date(Date.now() - 30 * 86400_000);
+      const points = await prisma.marketPricePoint.findMany({
+        where: { recordedDate: { gte: since } },
+        orderBy: { recordedDate: 'desc' },
+        select: { crop: true, pricePaisePerKg: true },
+        take: 1500,
+      });
+
+      const buckets = new Map<string, number[]>();
+      for (const pt of points) {
+        const k = pt.crop.trim().toLowerCase();
+        const arr = buckets.get(k) || [];
+        arr.push(pt.pricePaisePerKg);
+        buckets.set(k, arr);
+      }
+
+      cachedAll = {};
+      for (const [k, vals] of buckets.entries()) {
+        const sorted = [...vals].sort((a, b) => a - b);
+        const mid = sorted[Math.floor(sorted.length / 2)];
+        cachedAll[k] = mid / 100;
+      }
+
+      try {
+        await redis.set(BENCHMARK_CACHE_KEY, JSON.stringify(cachedAll), 'EX', BENCHMARK_CACHE_TTL_SEC);
+      } catch {
+        // Non-fatal cache write failure
+      }
+    }
+
+    for (const k of clean) {
+      if (typeof cachedAll[k] === 'number') {
+        map.set(k, cachedAll[k]);
+      }
     }
     return map;
   }

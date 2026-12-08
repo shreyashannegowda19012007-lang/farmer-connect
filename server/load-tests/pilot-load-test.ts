@@ -140,21 +140,28 @@ async function main() {
     }
 
     // Scenario 1: 100 Concurrent Corridor Search & Nearby Geo Burst (50 corridor-search + 50 nearby)
-    // Warm the Redis route cache once before burst measurement
-    await timedFetch(`${BASE_URL}/api/geo/corridor-search`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${contenders[0].token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        originLat: 12.9716,
-        originLng: 77.5946,
-        destinationLat: 12.2958,
-        destinationLng: 76.6394,
-        corridorRadiusKm: 15,
-      }),
-    });
+    // Warm the Redis route cache and DB connection pool before burst measurement
+    for (let w = 0; w < 3; w++) {
+      await Promise.all([
+        timedFetch(`${BASE_URL}/api/geo/corridor-search`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${contenders[0].token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            originLat: 12.9716,
+            originLng: 77.5946,
+            destinationLat: 12.2958,
+            destinationLng: 76.6394,
+            corridorRadiusKm: 15,
+          }),
+        }),
+        timedFetch(`${BASE_URL}/api/produce/nearby?lat=12.6518&lng=77.2066&radiusKm=50`, {
+          headers: { Authorization: `Bearer ${contenders[0].token}` },
+        }),
+      ]);
+    }
 
     const geoPromises = Array.from({ length: 100 }, (_, i) => {
       if (i % 2 === 0) {

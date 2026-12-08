@@ -163,7 +163,35 @@ export class GeoService {
           WHERE pp."produceId" = p."id"
           ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
           LIMIT 1
-        ) AS "primaryPhotoUrl"
+        ) AS "primaryPhotoUrl",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', pp."id",
+              'publicUrl', pp."publicUrl",
+              'thumbnailUrl', pp."thumbnailUrl",
+              'isPrimary', pp."isPrimary"
+            ) ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
+          )
+          FROM "ProducePhoto" pp
+          WHERE pp."produceId" = p."id"
+        ), '[]'::json) AS "photosJson",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', ps."id",
+              'slotStart', to_char(ps."slotStart" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'slotEnd', to_char(ps."slotEnd" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'maxBookings', ps."maxBookings",
+              'bookedCount', ps."bookedCount"
+            ) ORDER BY ps."slotStart" ASC
+          )
+          FROM "PickupSlot" ps
+          WHERE ps."produceId" = p."id"
+            AND ps."isActive" = true
+            AND ps."slotEnd" > NOW()
+            AND ps."bookedCount" < ps."maxBookings"
+        ), '[]'::json) AS "slotsJson"
       FROM "Produce" p
       INNER JOIN "User" u ON u."id" = p."supplierId"
       WHERE p."status" = 'AVAILABLE'::"ProduceStatus"
@@ -250,7 +278,35 @@ export class GeoService {
           WHERE pp."produceId" = p."id"
           ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
           LIMIT 1
-        ) AS "primaryPhotoUrl"
+        ) AS "primaryPhotoUrl",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', pp."id",
+              'publicUrl', pp."publicUrl",
+              'thumbnailUrl', pp."thumbnailUrl",
+              'isPrimary', pp."isPrimary"
+            ) ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
+          )
+          FROM "ProducePhoto" pp
+          WHERE pp."produceId" = p."id"
+        ), '[]'::json) AS "photosJson",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', ps."id",
+              'slotStart', to_char(ps."slotStart" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'slotEnd', to_char(ps."slotEnd" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'maxBookings', ps."maxBookings",
+              'bookedCount', ps."bookedCount"
+            ) ORDER BY ps."slotStart" ASC
+          )
+          FROM "PickupSlot" ps
+          WHERE ps."produceId" = p."id"
+            AND ps."isActive" = true
+            AND ps."slotEnd" > NOW()
+            AND ps."bookedCount" < ps."maxBookings"
+        ), '[]'::json) AS "slotsJson"
       FROM "Produce" p
       INNER JOIN "User" u ON u."id" = p."supplierId"
       CROSS JOIN route_line r
@@ -296,6 +352,19 @@ export class GeoService {
           pickupInstructions: string | null;
           supplierRating: number | string;
           supplierRatingCount: number | string;
+          photosJson: Array<{
+            id: string;
+            publicUrl: string;
+            thumbnailUrl: string;
+            isPrimary: boolean;
+          }>;
+          slotsJson: Array<{
+            id: string;
+            slotStart: string;
+            slotEnd: string;
+            maxBookings: number;
+            bookedCount: number;
+          }>;
         }
       >
     >(Prisma.sql`
@@ -350,7 +419,35 @@ export class GeoService {
           WHERE pp."produceId" = p."id"
           ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
           LIMIT 1
-        ) AS "primaryPhotoUrl"
+        ) AS "primaryPhotoUrl",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', pp."id",
+              'publicUrl', pp."publicUrl",
+              'thumbnailUrl', pp."thumbnailUrl",
+              'isPrimary', pp."isPrimary"
+            ) ORDER BY pp."isPrimary" DESC, pp."sortOrder" ASC
+          )
+          FROM "ProducePhoto" pp
+          WHERE pp."produceId" = p."id"
+        ), '[]'::json) AS "photosJson",
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', ps."id",
+              'slotStart', to_char(ps."slotStart" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'slotEnd', to_char(ps."slotEnd" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'maxBookings', ps."maxBookings",
+              'bookedCount', ps."bookedCount"
+            ) ORDER BY ps."slotStart" ASC
+          )
+          FROM "PickupSlot" ps
+          WHERE ps."produceId" = p."id"
+            AND ps."isActive" = true
+            AND ps."slotEnd" > NOW()
+            AND ps."bookedCount" < ps."maxBookings"
+        ), '[]'::json) AS "slotsJson"
       FROM "Produce" p
       INNER JOIN "User" u ON u."id" = p."supplierId"
       CROSS JOIN route_line r
@@ -368,62 +465,35 @@ export class GeoService {
       return { produce: [], cacheHits: 0 };
     }
 
-    const produceIds = positiveRows.map(r => r.id);
-    const now = new Date();
-
-    const [photos, slots] = await Promise.all([
-      prisma.producePhoto.findMany({
-        where: { produceId: { in: produceIds } },
-        orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-        select: { id: true, produceId: true, publicUrl: true, thumbnailUrl: true, isPrimary: true },
-      }),
-      prisma.pickupSlot.findMany({
-        where: {
-          produceId: { in: produceIds },
-          isActive: true,
-          slotEnd: { gt: now },
-        },
-        orderBy: { slotStart: 'asc' },
-      }),
-    ]);
-
-    const photosByProduce = new Map<string, typeof photos>();
-    for (const ph of photos) {
-      const list = photosByProduce.get(ph.produceId) || [];
-      list.push(ph);
-      photosByProduce.set(ph.produceId, list);
-    }
-
-    const slotsByProduce = new Map<string, typeof slots>();
-    for (const s of slots) {
-      if (s.bookedCount < s.maxBookings) {
-        const list = slotsByProduce.get(s.produceId) || [];
-        list.push(s);
-        slotsByProduce.set(s.produceId, list);
-      }
-    }
-
     const benchmarkMap = await rankingService.getCropBenchmarkMap(positiveRows.map(r => r.crop));
+
+    const detours = await Promise.all(
+      positiveRows.map(row => {
+        const pLat = row.pickupLat ?? row.latitude;
+        const pLng = row.pickupLng ?? row.longitude;
+        if (pLat !== null && pLng !== null && isValidCoordinates(pLat, pLng)) {
+          return getCachedDetourEstimate(
+            params.routeKeySalt,
+            validCoords,
+            params.routeDurationSeconds,
+            { lat: pLat, lng: pLng }
+          );
+        }
+        return Promise.resolve({
+          detourDistanceMeters: Math.round(Number(row.distanceKm) * 2000),
+          detourDurationSeconds: Math.max(120, Math.round(Number(row.distanceKm) * 180)),
+          detourMinutes: Math.max(2, Math.round(Number(row.distanceKm) * 30) / 10),
+          pickupEtaMinutesFromStart: Math.round((Number(row.routeFraction) * params.routeDurationSeconds) / 60),
+          cacheHit: false,
+        });
+      })
+    );
+
     let cacheHits = 0;
     const enriched: CorridorProduceResult[] = [];
-    for (const row of positiveRows) {
-      const pLat = row.pickupLat ?? row.latitude;
-      const pLng = row.pickupLng ?? row.longitude;
-      const detour =
-        pLat !== null && pLng !== null && isValidCoordinates(pLat, pLng)
-          ? await getCachedDetourEstimate(
-              params.routeKeySalt,
-              validCoords,
-              params.routeDurationSeconds,
-              { lat: pLat, lng: pLng }
-            )
-          : {
-              detourDistanceMeters: Math.round(Number(row.distanceKm) * 2000),
-              detourDurationSeconds: Math.max(120, Math.round(Number(row.distanceKm) * 180)),
-              detourMinutes: Math.max(2, Math.round(Number(row.distanceKm) * 30) / 10),
-              pickupEtaMinutesFromStart: Math.round((Number(row.routeFraction) * params.routeDurationSeconds) / 60),
-              cacheHit: false,
-            };
+    for (let i = 0; i < positiveRows.length; i++) {
+      const row = positiveRows[i];
+      const detour = detours[i];
 
       if (detour.cacheHit) cacheHits += 1;
 
@@ -438,13 +508,13 @@ export class GeoService {
         ? new Date(params.departureTime.getTime() + detour.pickupEtaMinutesFromStart * 60_000).toISOString()
         : null;
 
-      const produceSlots = (slotsByProduce.get(row.id) || []).map(s => ({
+      const produceSlots = (Array.isArray(row.slotsJson) ? row.slotsJson : []).map(s => ({
         id: s.id,
-        slotStart: s.slotStart.toISOString(),
-        slotEnd: s.slotEnd.toISOString(),
-        maxBookings: s.maxBookings,
-        bookedCount: s.bookedCount,
-        remainingCapacity: s.maxBookings - s.bookedCount,
+        slotStart: s.slotStart,
+        slotEnd: s.slotEnd,
+        maxBookings: Number(s.maxBookings),
+        bookedCount: Number(s.bookedCount),
+        remainingCapacity: Number(s.maxBookings) - Number(s.bookedCount),
       }));
 
       const supplierRating = Number(row.supplierRating || 0);
@@ -478,11 +548,11 @@ export class GeoService {
         rankingScore: ranked.rankingScore,
         scoreBreakdown: ranked.scoreBreakdown,
         explanationTags: ranked.explanationTags,
-        photos: (photosByProduce.get(row.id) || []).map(ph => ({
+        photos: (Array.isArray(row.photosJson) ? row.photosJson : []).map(ph => ({
           id: ph.id,
           publicUrl: ph.publicUrl,
           thumbnailUrl: ph.thumbnailUrl,
-          isPrimary: ph.isPrimary,
+          isPrimary: Boolean(ph.isPrimary),
         })),
         pickupSlots: produceSlots,
       });
