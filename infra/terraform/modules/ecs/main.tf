@@ -95,7 +95,7 @@ resource "aws_ecs_task_definition" "api" {
       { name = "TRUST_PROXY", value = "true" },
       { name = "CORS_ORIGINS", value = var.cors_origins },
       { name = "REDIS_URL", value = "rediss://${var.redis_endpoint}:6379" },
-      { name = "DATABASE_READ_REPLICA_URL", value = var.db_read_replica_endpoint }
+      { name = "DATABASE_READ_REPLICA_ENDPOINT", value = var.db_read_replica_endpoint }
     ]
     logConfiguration = {
       logDriver = "awslogs"

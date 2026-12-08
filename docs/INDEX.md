@@ -24,7 +24,8 @@ Welcome to the Farmer Connect project documentation. The files listed below cove
 - [User Workflows](user_workflows.md): Describes end-to-end stories for Farmers, Buyers, and Admins.
 
 ## Deployment and Release
+- [Deployment & Vendor Cutover Runbook](deployment_and_cutover_runbook.md): Operator guide for AWS Mumbai Terraform provisioning, staging CI/CD rollout & rollback, ordered sandbox-to-live vendor cutover, mobile store builds, and Day-0 smoke checks.
 - [Release Audit](final_release_audit.md): Final QA and security report generated prior to handover.
-- [Deployment Checklist](deployment_checklist.md): Step-by-step instructions for hosting the application.
+- [Deployment Checklist](deployment_checklist.md): Concise environment and build checklist.
 - [Hackathon Demo Guide](hackathon_demo_guide.md): The official demonstration workflow and demo credentials.
 - [Known Limitations](known_limitations.md): Disclosure of prototypes, simulation constraints, and scaling paths.

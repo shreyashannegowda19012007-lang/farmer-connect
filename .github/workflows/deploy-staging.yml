@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: 'Docker image tag to deploy'
-        required: true
-        default: 'staging'
+        description: 'Immutable Docker image tag to deploy (defaults to commit SHA)'
+        required: false
+        default: ''
 
 permissions:
   id-token: write
   contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -31,28 +35,66 @@ jobs:
         id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push API image
+      - name: Build and push immutable API image
+        id: build
         env:
           ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
-          IMAGE_TAG: ${{ github.event.inputs.image_tag }}
+          INPUT_TAG: ${{ github.event.inputs.image_tag }}
         run: |
-          docker build -t "$ECR_REGISTRY/farmer-connect-staging-api:$IMAGE_TAG" ./server
-          docker push "$ECR_REGISTRY/farmer-connect-staging-api:$IMAGE_TAG"
+          IMAGE_TAG="${INPUT_TAG:-$GITHUB_SHA}"
+          IMAGE_URI="$ECR_REGISTRY/farmer-connect-staging-api:$IMAGE_TAG"
+          docker build -t "$IMAGE_URI" ./server
+          docker push "$IMAGE_URI"
+          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+          echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Run Prisma migrations as one-off ECS task and roll out service
+      - name: Register task definition, run Prisma migrations, and roll out ECS services
         env:
           CLUSTER_NAME: farmer-connect-staging-cluster
-          SERVICE_NAME: farmer-connect-staging-api-svc
+          TASK_FAMILY: farmer-connect-staging-api
+          API_SERVICE_NAME: farmer-connect-staging-api-svc
+          WORKER_SERVICE_NAME: farmer-connect-staging-worker-svc
+          IMAGE_URI: ${{ steps.build.outputs.image_uri }}
           SUBNETS: ${{ secrets.STAGING_PRIVATE_SUBNETS }}
           SECURITY_GROUPS: ${{ secrets.STAGING_ECS_SG }}
+          STAGING_API_HOST: ${{ vars.STAGING_API_HOST }}
         run: |
+          aws ecs describe-task-definition --task-definition "$TASK_FAMILY" --query 'taskDefinition' > task-def.json
+          jq --arg IMG "$IMAGE_URI" '
+            .containerDefinitions |= map(if .name == "api" then .image = $IMG else . end)
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+          ' task-def.json > updated-task-def.json
+
+          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://updated-task-def.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          echo "Registered task definition: $NEW_TASK_DEF_ARN"
+
           TASK_ARN=$(aws ecs run-task \
             --cluster "$CLUSTER_NAME" \
             --launch-type FARGATE \
-            --task-definition farmer-connect-staging-api \
+            --task-definition "$NEW_TASK_DEF_ARN" \
             --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SECURITY_GROUPS],assignPublicIp=DISABLED}" \
             --overrides '{"containerOverrides":[{"name":"api","command":["npx","prisma","migrate","deploy"]}]}' \
             --query 'tasks[0].taskArn' \
             --output text)
           aws ecs wait tasks-stopped --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN"
-          aws ecs update-service --cluster "$CLUSTER_NAME" --service "$SERVICE_NAME" --force-new-deployment
+
+          EXIT_CODE=$(aws ecs describe-tasks \
+            --cluster "$CLUSTER_NAME" \
+            --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' \
+            --output text)
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "Prisma migration task failed with exit code $EXIT_CODE"
+            exit 1
+          fi
+
+          aws ecs update-service --cluster "$CLUSTER_NAME" --service "$API_SERVICE_NAME" --task-definition "$NEW_TASK_DEF_ARN" --force-new-deployment
+          aws ecs update-service --cluster "$CLUSTER_NAME" --service "$WORKER_SERVICE_NAME" --task-definition "$NEW_TASK_DEF_ARN" --force-new-deployment
+          aws ecs wait services-stable --cluster "$CLUSTER_NAME" --services "$API_SERVICE_NAME" "$WORKER_SERVICE_NAME"
+
+          if [ -n "$STAGING_API_HOST" ]; then
+            curl --fail --silent --show-error --retry 5 --retry-delay 5 "https://$STAGING_API_HOST/api/health/ready"
+          fi
