@@ -153,7 +153,11 @@ export class HostedVisionProvider implements VisionQualityProvider {
   async analyzeImage(input: VisionAnalysisInput): Promise<VisionAnalysisResult> {
     const mode = (ENV.AI_VISION_PROVIDER || 'fallback').toLowerCase();
     const startedAt = Date.now();
-    const prompt = `Inspect this agricultural produce photo (optional crop hint: ${input.cropHint || 'unknown'}). Return strictly minified JSON with keys: predictedCrop (string), predictedGrade ("A"|"B"|"C"), freshnessScore (integer 0-100), defectTags (string array), confidenceScore (float 0-1). Do not include markdown or explanations.`;
+    const safeCropHint = (input.cropHint || 'unknown')
+      .replace(/[^\w\s-]/g, ' ')
+      .trim()
+      .slice(0, 40) || 'unknown';
+    const prompt = `Inspect this agricultural produce photo (optional crop hint: ${safeCropHint}). Return strictly minified JSON with keys: predictedCrop (string), predictedGrade ("A"|"B"|"C"), freshnessScore (integer 0-100), defectTags (string array), confidenceScore (float 0-1). Do not include markdown or explanations.`;
 
     if (mode === 'gemini' && ENV.GEMINI_API_KEY) {
       const ctrl = new AbortController();

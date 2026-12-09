@@ -223,12 +223,11 @@ export class HandoverService {
     }
 
     if (!method) {
-      const nextAttempts = rec.attempts + 1;
-      await prisma.handoverRecord.update({
+      const updatedRec = await prisma.handoverRecord.update({
         where: { id: rec.id },
-        data: { attempts: nextAttempts },
+        data: { attempts: { increment: 1 } },
       });
-      if (nextAttempts >= rec.maxAttempts) {
+      if (updatedRec.attempts >= updatedRec.maxAttempts) {
         throw new Error('HANDOVER_LOCKED');
       }
       throw new Error('INVALID_HANDOVER_CREDENTIALS');
@@ -238,6 +237,22 @@ export class HandoverService {
     const lng = typeof input.lng === 'number' && isValidCoordinates(input.lat ?? 0, input.lng) ? input.lng : null;
 
     const updatedOrder = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
+      const lockedOrder = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { handoverRecord: true },
+      });
+      if (!lockedOrder) throw new Error('ORDER_NOT_FOUND');
+      if (
+        lockedOrder.status !== OrderStatus.READY_FOR_PICKUP &&
+        lockedOrder.status !== OrderStatus.CONFIRMED
+      ) {
+        throw new Error('INVALID_HANDOVER_STATE');
+      }
+      if (!lockedOrder.handoverRecord || lockedOrder.handoverRecord.verifiedAt) {
+        throw new Error('HANDOVER_ALREADY_VERIFIED');
+      }
+
       const now = new Date();
       await tx.handoverRecord.update({
         where: { id: rec.id },
@@ -345,6 +360,16 @@ export class HandoverService {
     const noShowFeePaise = calculatePolicyCancellationSplit(grossPaise, 'NO_SHOW').cancellationFeePaise;
 
     const updated = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
+      const lockedOrder = await tx.order.findUnique({ where: { id: orderId } });
+      if (!lockedOrder) throw new Error('ORDER_NOT_FOUND');
+      if (
+        lockedOrder.status !== OrderStatus.READY_FOR_PICKUP &&
+        lockedOrder.status !== OrderStatus.CONFIRMED
+      ) {
+        throw new Error('INVALID_NO_SHOW_STATE');
+      }
+
       const updatedOrder = await tx.order.update({
         where: { id: orderId },
         data: {
@@ -360,6 +385,7 @@ export class HandoverService {
         },
       });
 
+      await tx.$queryRaw`SELECT "id" FROM "Produce" WHERE "id" = ${order.produceId} FOR UPDATE`;
       const produce = await tx.produce.findUnique({ where: { id: order.produceId } });
       if (produce) {
         const stillFresh = !produce.availableUntil || produce.availableUntil > now;

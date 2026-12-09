@@ -24,6 +24,7 @@ export class ExternalKycProvider implements KycProvider {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(input),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) throw new Error('EXTERNAL_KYC_REQUEST_FAILED');
     const json = (await resp.json()) as { referenceId: string; summary?: string; passed?: boolean };
@@ -44,6 +45,7 @@ export class ExternalKycProvider implements KycProvider {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(input),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) throw new Error('EXTERNAL_BANK_VERIFY_FAILED');
     return (await resp.json()) as BankVerifyResult;
@@ -51,9 +53,13 @@ export class ExternalKycProvider implements KycProvider {
 
   async getVerificationStatus(providerRef: string): Promise<KycStatusResult> {
     this.assertConfigured();
-    const resp = await fetch(`${ENV.KYC_API_BASE_URL.replace(/\/$/, '')}/kyc/status/${providerRef}`, {
-      headers: { Authorization: `Bearer ${ENV.KYC_API_KEY}` },
-    });
+    const resp = await fetch(
+      `${ENV.KYC_API_BASE_URL.replace(/\/$/, '')}/kyc/status/${encodeURIComponent(providerRef)}`,
+      {
+        headers: { Authorization: `Bearer ${ENV.KYC_API_KEY}` },
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
     if (!resp.ok) throw new Error('EXTERNAL_KYC_STATUS_FAILED');
     return (await resp.json()) as KycStatusResult;
   }

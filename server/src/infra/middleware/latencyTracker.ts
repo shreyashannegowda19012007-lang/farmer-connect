@@ -16,6 +16,41 @@ const TRACKED_DOMAINS = [
   'scale',
 ];
 
+const ALLOWED_DOMAINS = new Set([
+  'orders',
+  'geo',
+  'trips',
+  'payments',
+  'analytics',
+  'ai',
+  'logistics',
+  'b2b',
+  'pilot',
+  'scale',
+  'auth',
+  'users',
+  'produce',
+  'requirements',
+  'matches',
+  'escrow',
+  'media',
+  'farmers',
+  'fpo',
+  'notifications',
+  'reports',
+  'disputes',
+  'support',
+  'invoices',
+  'payouts',
+  'handover',
+  'admin',
+  'legal',
+  'corridors',
+  'recommendations',
+  'health',
+  'other',
+]);
+
 function resolveDomain(urlPath: string): string | null {
   if (!urlPath.startsWith('/api/')) return null;
   const parts = urlPath.slice(5).split('/').filter(Boolean);
@@ -31,7 +66,8 @@ function resolveDomain(urlPath: string): string | null {
   if (parts[0] === 'webhooks') {
     return parts[1] === 'logistics' ? 'logistics' : 'payments';
   }
-  return parts[0];
+  // Bounded domain key prevents unbounded Map growth from arbitrary 404 paths
+  return ALLOWED_DOMAINS.has(parts[0]) ? parts[0] : 'other';
 }
 
 export function latencyTrackerMiddleware(req: Request, res: Response, next: NextFunction) {

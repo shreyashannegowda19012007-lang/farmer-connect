@@ -20,6 +20,7 @@ import {
 import { auditService } from '../audit/audit.service';
 import { analyticsService } from '../pilot/analytics.service';
 import { escrowService } from '../escrow/escrow.service';
+import { calculateOrderGrossPaise } from '../payments/feeCalculator';
 import { isPositiveFiniteNumber, isValidUUID, roundQuantity } from '../../utils/validation';
 
 export interface ReserveItemInput {
@@ -121,7 +122,7 @@ export class BookingsService {
         return {
           ...item,
           availableNowQty,
-          lineTotalPaise: Math.round(item.quantity * item.unitPrice * 100),
+          lineTotalPaise: calculateOrderGrossPaise(item.unitPrice, item.quantity),
         };
       })
     );
@@ -506,7 +507,7 @@ export class BookingsService {
             },
           });
 
-          totalAmountPaise += Math.round(item.quantity * produce.expectedPrice * 100);
+          totalAmountPaise += calculateOrderGrossPaise(produce.expectedPrice, item.quantity);
           prepared.push({
             item,
             supplierId: produce.supplierId,
@@ -675,6 +676,7 @@ export class BookingsService {
 
     for (const stale of staleOrders) {
       const didExpire = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${stale.id} FOR UPDATE`;
         const ord = await tx.order.findUnique({
           where: { id: stale.id },
           include: { payments: true },
@@ -703,6 +705,7 @@ export class BookingsService {
           },
         });
 
+        await tx.$queryRaw`SELECT "id" FROM "Produce" WHERE "id" = ${ord.produceId} FOR UPDATE`;
         const produce = await tx.produce.findUnique({ where: { id: ord.produceId } });
         if (produce) {
           await tx.produce.update({
@@ -715,6 +718,7 @@ export class BookingsService {
         }
 
         if (ord.pickupSlotId) {
+          await tx.$queryRaw`SELECT "id" FROM "PickupSlot" WHERE "id" = ${ord.pickupSlotId} FOR UPDATE`;
           await tx.pickupSlot.updateMany({
             where: { id: ord.pickupSlotId, bookedCount: { gt: 0 } },
             data: { bookedCount: { decrement: 1 } },

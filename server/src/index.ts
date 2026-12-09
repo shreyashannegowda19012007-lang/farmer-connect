@@ -2,7 +2,7 @@ import http from 'http';
 import { ENV } from './config/env';
 import { logger } from './config/logger';
 import { createApp } from './app';
-import { prisma } from './infra/prisma';
+import { disconnectPrisma } from './infra/prisma';
 import { closeRedis } from './infra/redis';
 import { closeQueues, startWorkers } from './infra/queues';
 import { closeSocketServer, initSocketServer } from './infra/socket';
@@ -21,11 +21,18 @@ if (require.main === module) {
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutting down gracefully');
+    const forceTimer = setTimeout(() => {
+      logger.error('Forced shutdown after timeout');
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref();
+
     await closeSocketServer();
     server.close(async () => {
       await closeQueues();
       await closeRedis();
-      await prisma.$disconnect();
+      await disconnectPrisma();
+      clearTimeout(forceTimer);
       process.exit(0);
     });
   };

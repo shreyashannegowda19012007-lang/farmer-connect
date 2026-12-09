@@ -233,8 +233,8 @@ export class PayoutService {
         idempotencyKey: payout.idempotencyKey,
       });
 
-      const transferred = await prisma.farmerPayout.update({
-        where: { id: payout.id },
+      const updatedCount = await prisma.farmerPayout.updateMany({
+        where: { id: payout.id, status: PayoutStatus.PROCESSING },
         data: {
           providerTransferId: transfer.providerTransferId,
           status:
@@ -245,6 +245,10 @@ export class PayoutService {
           failureReason: null,
         },
       });
+      const transferred = await prisma.farmerPayout.findUniqueOrThrow({ where: { id: payout.id } });
+      if (updatedCount.count === 0) {
+        return transferred;
+      }
 
       await auditService.record({
         actorId,
@@ -296,14 +300,12 @@ export class PayoutService {
   }
 
   async dispatchScheduledPayout(payoutId: string) {
-    // Runs immediately in mock mode or enqueues BullMQ transfer job in live/worker runtime
-    if (ENV.NODE_ENV === 'test' || ENV.DISABLE_WORKERS) {
+    // Runs immediately in test/mock/no-worker modes; in live worker mode enqueue to BullMQ once
+    if (ENV.NODE_ENV === 'test' || ENV.DISABLE_WORKERS || ENV.PAYMENT_PROVIDER === 'mock') {
       return await this.executePayoutTransfer(payoutId);
     }
     await enqueuePayoutTransfer(payoutId);
-    return await this.executePayoutTransfer(payoutId).catch(async () => {
-      return await prisma.farmerPayout.findUnique({ where: { id: payoutId } });
-    });
+    return await prisma.farmerPayout.findUnique({ where: { id: payoutId } });
   }
 
   async listMyPayouts(userId: string, role: Role) {

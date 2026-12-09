@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -866,5 +867,101 @@ void main() {
       await tester.pumpAndSettle();
       expect(postedDest, 'Tumakuru');
     });
+  });
+
+  group('Production Resilience: Refresh Deduplication & Offline Pickup Pass Cache', () {
+    test('deduplicates concurrent 401 refresh calls so rotating tokens refresh once', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'expired-t', refreshToken: 'rt-1'));
+      int refreshCalls = 0;
+
+      final adapter = MockDioAdapter((opts) async {
+        if (opts.path == '/auth/refresh') {
+          refreshCalls += 1;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          return jsonResponse({
+            'success': true,
+            'data': {'token': 'fresh-t', 'refreshToken': 'rt-2'},
+          }, 200);
+        }
+        if (opts.headers['Authorization'] == 'Bearer expired-t') {
+          return jsonResponse({'message': 'Expired'}, 401);
+        }
+        return jsonResponse({'success': true, 'data': {'ok': true}}, 200);
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+
+      await Future.wait([
+        api.getJson('/orders/mine'),
+        api.getJson('/trips/mine'),
+        api.getJson('/invoices/mine'),
+      ]);
+      expect(refreshCalls, 1);
+    });
+
+    testWidgets(
+      'BookingsHandoverScreen displays offline cached bookings & Pickup OTP/QR on signal drop',
+      timeout: const Timeout(Duration(seconds: 30)),
+      (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const TravellerTokens(accessToken: 'jwt'));
+      await storage.writeCache(
+        'cached_traveller_bookings',
+        jsonEncode([
+          {
+            'id': 'ord-cache-trav-1',
+            'status': 'READY_FOR_PICKUP',
+            'fulfillmentMode': 'ROUTE_PICKUP',
+            'agreedQuantity': 4,
+            'agreedPrice': 60,
+            'supplier': {'name': 'Ramesh'},
+            'produce': {'crop': 'Mango', 'unit': 'KG', 'pickupPointName': 'Channapatna Gate'},
+          },
+        ]),
+      );
+      await storage.writeCache(
+        'cached_handover_ord-cache-trav-1',
+        jsonEncode({
+          'orderId': 'ord-cache-trav-1',
+          'status': 'READY_FOR_PICKUP',
+          'otp': '839201',
+          'qrToken': 'fc:handover:ord-cache-trav-1:offline',
+          'otpExpiresAt': '2026-12-10T10:00:00Z',
+        }),
+      );
+
+      final adapter = MockDioAdapter((opts) async {
+        throw DioException(
+          requestOptions: opts,
+          type: DioExceptionType.connectionError,
+          error: const SocketException('No signal on NH275'),
+        );
+      });
+
+      final api = TravellerApiClient(
+        baseUrl: 'http://localhost:3001/api',
+        tokenStorage: storage,
+        httpClientAdapter: adapter,
+      );
+      final repo = BookingsRepository(apiClient: api);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: BookingsHandoverScreen(repository: repo, localeController: AppLocaleController()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Offline Cached Mode'), findsOneWidget);
+      expect(find.textContaining('839201'), findsOneWidget);
+    },
+    );
   });
 }

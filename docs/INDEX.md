@@ -24,6 +24,7 @@ Welcome to the Farmer Connect project documentation. The files listed below cove
 - [User Workflows](user_workflows.md): Describes end-to-end stories for Farmers, Buyers, and Admins.
 
 ## Deployment and Release
+- [Deep Production Readiness Audit](deep_production_audit_report.md): Line-by-line production audit across multi-instance scaling, financial concurrency, security/PII, live vendors, and Flutter resilience.
 - [Deployment & Vendor Cutover Runbook](deployment_and_cutover_runbook.md): Operator guide for AWS Mumbai Terraform provisioning, staging CI/CD rollout & rollback, ordered sandbox-to-live vendor cutover, mobile store builds, and Day-0 smoke checks.
 - [Release Audit](final_release_audit.md): Final QA and security report generated prior to handover.
 - [Deployment Checklist](deployment_checklist.md): Concise environment and build checklist.

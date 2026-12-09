@@ -1,11 +1,14 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:dio/dio.dart';
 import 'token_storage.dart';
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.isOffline = false});
 
   final String message;
   final int? statusCode;
+  final bool isOffline;
 
   @override
   String toString() => message;
@@ -75,8 +78,17 @@ class TravellerApiClient {
   final TokenStorage _storage;
   final Dio _dio;
   final void Function()? onUnauthorized;
+  Future<String?>? _refreshFuture;
 
-  Future<String?> _tryRefreshToken() async {
+  TokenStorage get tokenStorage => _storage;
+
+  Future<String?> _tryRefreshToken() {
+    return _refreshFuture ??= _performRefreshToken().whenComplete(() {
+      _refreshFuture = null;
+    });
+  }
+
+  Future<String?> _performRefreshToken() async {
     final tokens = await _storage.readTokens();
     final rt = tokens?.refreshToken;
     if (rt == null || rt.isEmpty) return null;
@@ -85,6 +97,8 @@ class TravellerApiClient {
       final refreshDio = Dio(
         BaseOptions(
           baseUrl: _dio.options.baseUrl,
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 15),
           headers: const {'Content-Type': 'application/json'},
         ),
       );
@@ -127,11 +141,18 @@ class TravellerApiClient {
       final res = await fn();
       return res.data ?? <String, dynamic>{};
     } on DioException catch (e) {
+      final offline = e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.connectionError ||
+          e.error is SocketException;
       final data = e.response?.data;
       final msg = data is Map<String, dynamic>
           ? (data['message']?.toString() ?? 'Request failed')
-          : (e.message ?? 'Network error');
-      throw ApiException(msg, statusCode: e.response?.statusCode);
+          : offline
+              ? 'Offline or unstable highway signal. Showing cached bookings if available.'
+              : (e.message ?? 'Network error');
+      throw ApiException(msg, statusCode: e.response?.statusCode, isOffline: offline);
     }
   }
 }

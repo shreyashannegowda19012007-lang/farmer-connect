@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../../core/api_client.dart';
 import '../../l10n/app_strings.dart';
 import '../trust_ops/order_chat_screen.dart';
 import '../trust_ops/trust_ops_repository.dart';
@@ -32,6 +33,7 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
   String _paymentMode = 'SIMULATED';
   String? _paymentDisclosure;
   bool _loading = true;
+  bool _isOfflineFallback = false;
   String? _error;
 
   @override
@@ -52,6 +54,7 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _isOfflineFallback = false;
     });
     try {
       final list = await widget.repository.fetchMyBookings();
@@ -71,7 +74,24 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
           ..addEntries(paymentEntries);
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      final cachedBookings = await widget.repository.fetchCachedBookings();
+      if (!mounted) return;
+      if (e is ApiException && e.isOffline && cachedBookings.isNotEmpty) {
+        final cachedPasses = <String, HandoverPassModel>{};
+        for (final ord in cachedBookings) {
+          final pass = await widget.repository.fetchCachedHandoverPass(ord.id);
+          if (pass != null) cachedPasses[ord.id] = pass;
+        }
+        if (!mounted) return;
+        setState(() {
+          _orders = cachedBookings;
+          _passes.addAll(cachedPasses);
+          _isOfflineFallback = true;
+          _error = null;
+        });
+      } else {
+        setState(() => _error = e.toString());
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -83,7 +103,15 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
       if (!mounted) return;
       setState(() => _passes[order.id] = pass);
     } catch (e) {
+      final cachedPass = await widget.repository.fetchCachedHandoverPass(order.id);
       if (!mounted) return;
+      if (cachedPass != null) {
+        setState(() => _passes[order.id] = cachedPass);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Showing offline cached Pickup Pass OTP & QR.')),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
@@ -210,10 +238,41 @@ class _BookingsHandoverScreenState extends State<BookingsHandoverScreen> {
             style: TextStyle(fontSize: 12, color: Colors.black54),
           ),
           const SizedBox(height: 12),
+          if (_isOfflineFallback)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3CD),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFEEBA)),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Offline Cached Mode — showing cached bookings & saved Pickup Pass OTP/QR.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF664D03)),
+                    ),
+                  ),
+                  TextButton(onPressed: _load, child: const Text('Retry')),
+                ],
+              ),
+            ),
           if (_loading)
             const Center(child: CircularProgressIndicator())
           else if (_error != null)
-            Text(_error!, style: const TextStyle(color: Color(0xFFA8071A)))
+            Column(
+              children: [
+                Text(_error!, style: const TextStyle(color: Color(0xFFA8071A))),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _load,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            )
           else if (_orders.isEmpty)
             const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No pickup bookings yet.')))
           else

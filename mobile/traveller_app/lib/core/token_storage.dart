@@ -11,6 +11,8 @@ abstract class TokenStorage {
   Future<TravellerTokens?> readTokens();
   Future<void> writeTokens(TravellerTokens tokens);
   Future<void> clearTokens();
+  Future<void> writeCache(String key, String value) async {}
+  Future<String?> readCache(String key) async => null;
 }
 
 class SecureTokenStorage implements TokenStorage {
@@ -45,10 +47,17 @@ class SecureTokenStorage implements TokenStorage {
     await _storage.delete(key: _accessKey);
     await _storage.delete(key: _refreshKey);
   }
+
+  @override
+  Future<void> writeCache(String key, String value) => _storage.write(key: key, value: value);
+
+  @override
+  Future<String?> readCache(String key) => _storage.read(key: key);
 }
 
 class MemoryTokenStorage implements TokenStorage {
   TravellerTokens? _tokens;
+  final Map<String, String> _cache = {};
 
   @override
   Future<TravellerTokens?> readTokens() async => _tokens;
@@ -62,4 +71,12 @@ class MemoryTokenStorage implements TokenStorage {
   Future<void> clearTokens() async {
     _tokens = null;
   }
+
+  @override
+  Future<void> writeCache(String key, String value) async {
+    _cache[key] = value;
+  }
+
+  @override
+  Future<String?> readCache(String key) async => _cache[key];
 }

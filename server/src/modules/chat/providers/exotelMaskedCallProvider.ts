@@ -27,6 +27,7 @@ export class ExotelMaskedCallProvider implements IMaskedCallProvider {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: body.toString(),
+      signal: AbortSignal.timeout(8000),
     });
 
     const payload = (await resp.json().catch(() => ({}))) as {

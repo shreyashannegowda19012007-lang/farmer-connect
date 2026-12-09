@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'token_storage.dart';
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.isOffline = false});
 
   final String message;
   final int? statusCode;
+  final bool isOffline;
 
   @override
   String toString() => message;
@@ -21,10 +24,15 @@ class ApiClient {
   })  : _tokenStorage = tokenStorage,
         _httpClient = httpClient ?? http.Client();
 
+  static const Duration _timeout = Duration(seconds: 15);
+
   final String baseUrl;
   final TokenStorage _tokenStorage;
   final http.Client _httpClient;
   final void Function()? onUnauthorized;
+  Future<String?>? _refreshFuture;
+
+  TokenStorage get tokenStorage => _tokenStorage;
 
   Future<Map<String, dynamic>> getJson(String path) => _request('GET', path);
 
@@ -56,24 +64,32 @@ class ApiClient {
       request.files.add(
         http.MultipartFile.fromBytes(fileField, fileBytes, filename: filename),
       );
-      return _httpClient.send(request);
+      return _httpClient.send(request).timeout(_timeout);
     }
 
-    var tokens = await _tokenStorage.readTokens();
-    var streamed = await sendWithToken(tokens?.accessToken);
+    try {
+      var tokens = await _tokenStorage.readTokens();
+      var streamed = await sendWithToken(tokens?.accessToken);
 
-    if (streamed.statusCode == 401 && tokens != null) {
-      final refreshed = await _tryRefresh();
-      if (refreshed != null) {
-        streamed = await sendWithToken(refreshed);
-      } else {
-        await _tokenStorage.clearTokens();
-        onUnauthorized?.call();
+      if (streamed.statusCode == 401 && tokens != null) {
+        final refreshed = await _tryRefresh();
+        if (refreshed != null) {
+          streamed = await sendWithToken(refreshed);
+        } else {
+          await _tokenStorage.clearTokens();
+          onUnauthorized?.call();
+        }
       }
-    }
 
-    final bodyStr = await streamed.stream.bytesToString();
-    return _parseResponse(streamed.statusCode, bodyStr);
+      final bodyStr = await streamed.stream.bytesToString().timeout(_timeout);
+      return _parseResponse(streamed.statusCode, bodyStr);
+    } on SocketException {
+      throw ApiException('Network unavailable. Check mobile signal and retry.', isOffline: true);
+    } on TimeoutException {
+      throw ApiException('Request timed out on slow connection. Please retry.', isOffline: true);
+    } on http.ClientException catch (e) {
+      throw ApiException('Connection error: ${e.message}', isOffline: true);
+    }
   }
 
   Future<Map<String, dynamic>> _request(
@@ -95,47 +111,64 @@ class ApiClient {
       final encoded = body != null ? jsonEncode(body) : null;
       switch (method) {
         case 'GET':
-          return _httpClient.get(uri, headers: headers);
+          return _httpClient.get(uri, headers: headers).timeout(_timeout);
         case 'POST':
-          return _httpClient.post(uri, headers: headers, body: encoded);
+          return _httpClient.post(uri, headers: headers, body: encoded).timeout(_timeout);
         case 'PUT':
-          return _httpClient.put(uri, headers: headers, body: encoded);
+          return _httpClient.put(uri, headers: headers, body: encoded).timeout(_timeout);
         case 'PATCH':
-          return _httpClient.patch(uri, headers: headers, body: encoded);
+          return _httpClient.patch(uri, headers: headers, body: encoded).timeout(_timeout);
         case 'DELETE':
-          return _httpClient.delete(uri, headers: headers, body: encoded);
+          return _httpClient.delete(uri, headers: headers, body: encoded).timeout(_timeout);
         default:
           throw UnsupportedError('Unsupported HTTP method $method');
       }
     }
 
-    final tokens = await _tokenStorage.readTokens();
-    var response = await send(tokens?.accessToken);
+    try {
+      final tokens = await _tokenStorage.readTokens();
+      var response = await send(tokens?.accessToken);
 
-    if (response.statusCode == 401 && tokens != null && !isAuthEndpoint) {
-      final refreshedAccess = await _tryRefresh();
-      if (refreshedAccess != null) {
-        response = await send(refreshedAccess);
-      } else {
-        await _tokenStorage.clearTokens();
-        onUnauthorized?.call();
+      if (response.statusCode == 401 && tokens != null && !isAuthEndpoint) {
+        final refreshedAccess = await _tryRefresh();
+        if (refreshedAccess != null) {
+          response = await send(refreshedAccess);
+        } else {
+          await _tokenStorage.clearTokens();
+          onUnauthorized?.call();
+        }
       }
-    }
 
-    return _parseResponse(response.statusCode, response.body);
+      return _parseResponse(response.statusCode, response.body);
+    } on SocketException {
+      throw ApiException('Offline: Unable to reach Farmer Connect servers.', isOffline: true);
+    } on TimeoutException {
+      throw ApiException('Connection timed out. Please retry when signal improves.', isOffline: true);
+    } on http.ClientException catch (e) {
+      throw ApiException('Network error: ${e.message}', isOffline: true);
+    }
   }
 
-  Future<String?> _tryRefresh() async {
+  Future<String?> _tryRefresh() {
+    // Deduplicate concurrent 401 refreshes so rotating refresh tokens don't trip reuse detection
+    return _refreshFuture ??= _performRefresh().whenComplete(() {
+      _refreshFuture = null;
+    });
+  }
+
+  Future<String?> _performRefresh() async {
     final tokens = await _tokenStorage.readTokens();
     final refreshToken = tokens?.refreshToken;
     if (refreshToken == null || refreshToken.isEmpty) return null;
 
     try {
-      final resp = await _httpClient.post(
-        _buildUri('/auth/refresh'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'refreshToken': refreshToken}),
-      );
+      final resp = await _httpClient
+          .post(
+            _buildUri('/auth/refresh'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refreshToken': refreshToken}),
+          )
+          .timeout(_timeout);
       if (resp.statusCode != 200) return null;
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       final data = json['data'] as Map<String, dynamic>?;

@@ -2,7 +2,7 @@ import { Request } from 'express';
 import { AuditAction, OrderStatus, PaymentStatus, Role } from '@prisma/client';
 import { ENV } from '../../config/env';
 import { prisma } from '../../infra/prisma';
-import { acquireLock, releaseLock } from '../../infra/redis';
+import { acquireLockWithWait, releaseLock } from '../../infra/redis';
 import { auditService } from '../audit/audit.service';
 import { analyticsService } from '../pilot/analytics.service';
 import { invoiceService } from '../settlements/invoice.service';
@@ -33,7 +33,10 @@ function withOrderLock<T>(orderId: string, fn: () => Promise<T>): Promise<T> {
 export class PaymentService {
   async createPayment(orderId: string, buyerId: string, idempotencyKey: string, req?: Request) {
     return withOrderLock(orderId, async () => {
-      const redisToken = await acquireLock(`payment:order:${orderId}`, 5000);
+      const redisToken = await acquireLockWithWait(`payment:order:${orderId}`, 8000, 3000);
+      if (!redisToken) {
+        throw new Error('CONCURRENT_PAYMENT_CONFLICT');
+      }
       try {
         const order = await prisma.order.findUnique({
           where: { id: orderId },
@@ -179,6 +182,7 @@ export class PaymentService {
     const provider = getPaymentProvider();
 
     const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`;
       const payment = await tx.payment.findUnique({
         where: { id: paymentId },
         include: {
@@ -290,6 +294,7 @@ export class PaymentService {
 
   async simulatePaymentResult(paymentId: string, success: boolean, req?: Request) {
     const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`;
       const payment = await tx.payment.findUnique({
         where: { id: paymentId },
         include: {

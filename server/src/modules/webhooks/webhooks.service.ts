@@ -174,7 +174,7 @@ export class WebhooksService {
     const providerOrderId: string | undefined = entity?.order_id;
     const orderIdNote: string | undefined = entity?.notes?.orderId;
 
-    const payment = await tx.payment.findFirst({
+    const candidate = await tx.payment.findFirst({
       where: {
         OR: [
           ...(providerPaymentId ? [{ providerPaymentId }] : []),
@@ -182,6 +182,15 @@ export class WebhooksService {
           ...(orderIdNote ? [{ orderId: orderIdNote, status: { in: [PaymentStatus.PENDING, PaymentStatus.AUTHORIZED] } }] : []),
         ],
       },
+      select: { id: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!candidate) return { handled: false, reason: 'PAYMENT_NOT_FOUND' };
+
+    await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${candidate.id} FOR UPDATE`;
+    const payment = await tx.payment.findUnique({
+      where: { id: candidate.id },
       include: {
         order: {
           include: {
@@ -189,12 +198,16 @@ export class WebhooksService {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
     });
 
     if (!payment) return { handled: false, reason: 'PAYMENT_NOT_FOUND' };
-    if (payment.order.status === OrderStatus.CANCELLED) {
-      return { handled: false, reason: 'ORDER_ALREADY_CANCELLED' };
+    if (
+      payment.order.status === OrderStatus.CANCELLED ||
+      payment.order.status === OrderStatus.NO_SHOW ||
+      payment.status === PaymentStatus.REFUNDED ||
+      payment.status === PaymentStatus.CANCELLED
+    ) {
+      return { handled: false, reason: 'ORDER_OR_PAYMENT_TERMINAL' };
     }
 
     // Verify captured webhook amount matches payment.amount if provided
@@ -281,13 +294,20 @@ export class WebhooksService {
     const providerOrderId: string | undefined = entity?.order_id;
     const reason: string = entity?.error_description || 'Gateway payment failure';
 
-    const payment = await tx.payment.findFirst({
+    const candidate = await tx.payment.findFirst({
       where: {
         OR: [
           ...(providerPaymentId ? [{ providerPaymentId }] : []),
           ...(providerOrderId ? [{ providerOrderId }] : []),
         ],
       },
+      select: { id: true },
+    });
+    if (!candidate) return { handled: false, reason: 'PAYMENT_NOT_FOUND' };
+
+    await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${candidate.id} FOR UPDATE`;
+    const payment = await tx.payment.findUnique({
+      where: { id: candidate.id },
       include: { order: { select: { status: true } } },
     });
     if (!payment) return { handled: false, reason: 'PAYMENT_NOT_FOUND' };
@@ -325,7 +345,15 @@ export class WebhooksService {
     const providerRefundId: string | undefined = entity?.id;
     if (!providerRefundId) return { handled: false, reason: 'MISSING_REFUND_ID' };
 
-    const refund = await tx.refund.findUnique({ where: { providerRefundId } });
+    const refundMeta = await tx.refund.findUnique({
+      where: { providerRefundId },
+      select: { id: true, paymentId: true },
+    });
+    if (!refundMeta) return { handled: false, reason: 'REFUND_NOT_FOUND' };
+
+    await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${refundMeta.paymentId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "Refund" WHERE "id" = ${refundMeta.id} FOR UPDATE`;
+    const refund = await tx.refund.findUnique({ where: { id: refundMeta.id } });
     if (!refund) return { handled: false, reason: 'REFUND_NOT_FOUND' };
 
     if (eventType === 'refund.processed') {
@@ -334,10 +362,27 @@ export class WebhooksService {
         data: { status: RefundStatus.PROCESSED, processedAt: refund.processedAt || new Date(), failureReason: null },
       });
     } else {
+      const wasActive =
+        refund.status === RefundStatus.INITIATED || refund.status === RefundStatus.PROCESSING;
       await tx.refund.update({
         where: { id: refund.id },
         data: { status: RefundStatus.FAILED, failureReason: entity?.error_description || 'Gateway refund failure' },
       });
+      if (wasActive) {
+        const pmt = await tx.payment.findUnique({ where: { id: refund.paymentId } });
+        if (pmt) {
+          const adjustedRefunded = Math.max(0, pmt.refundedAmountPaise - refund.amountPaise);
+          await tx.payment.update({
+            where: { id: pmt.id },
+            data: {
+              refundedAmountPaise: adjustedRefunded,
+              status: adjustedRefunded < pmt.amount && pmt.status === PaymentStatus.REFUNDED
+                ? PaymentStatus.CAPTURED
+                : pmt.status,
+            },
+          });
+        }
+      }
     }
 
     return { handled: true, refundId: refund.id };

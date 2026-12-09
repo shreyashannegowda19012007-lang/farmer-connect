@@ -18,3 +18,10 @@ export function getDbRoutingStatus() {
     readTarget: hasReadReplicaConfigured ? 'read_replica' : 'primary_fallback',
   };
 }
+
+export async function disconnectPrisma(): Promise<void> {
+  await prisma.$disconnect();
+  if (hasReadReplicaConfigured && prismaRead !== prisma) {
+    await prismaRead.$disconnect();
+  }
+}

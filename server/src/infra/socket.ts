@@ -1,5 +1,7 @@
 import type { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import Redis from 'ioredis';
 import jwt from 'jsonwebtoken';
 import { Role } from '@prisma/client';
 import { ENV } from '../config/env';
@@ -19,6 +21,8 @@ interface AuthedSocket extends Socket {
 }
 
 let io: SocketIOServer | null = null;
+let pubClient: Redis | null = null;
+let subClient: Redis | null = null;
 
 function extractToken(socket: Socket): string | null {
   const authToken = socket.handshake.auth?.token;
@@ -28,10 +32,6 @@ function extractToken(socket: Socket): string | null {
   const authHeader = socket.handshake.headers?.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim();
-  }
-  const queryToken = socket.handshake.query?.token;
-  if (typeof queryToken === 'string' && queryToken.trim()) {
-    return queryToken.trim();
   }
   return null;
 }
@@ -46,6 +46,27 @@ export function initSocketServer(httpServer: HttpServer): SocketIOServer {
     },
     transports: ['websocket', 'polling'],
   });
+
+  if (ENV.NODE_ENV !== 'test' && process.env.NODE_ENV !== 'test' && ENV.REDIS_URL) {
+    try {
+      pubClient = new Redis(ENV.REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: true });
+      subClient = pubClient.duplicate();
+      pubClient.on('error', err => logger.warn({ err: err.message }, 'Socket.IO Redis pub error'));
+      subClient.on('error', err => logger.warn({ err: err.message }, 'Socket.IO Redis sub error'));
+      void Promise.all([pubClient.connect(), subClient.connect()])
+        .then(() => {
+          if (io && pubClient && subClient) {
+            io.adapter(createAdapter(pubClient, subClient));
+            logger.info('Socket.IO Redis pub/sub adapter attached');
+          }
+        })
+        .catch(err => {
+          logger.warn({ err: (err as Error)?.message }, 'Socket.IO Redis adapter unavailable; falling back to single-instance mode');
+        });
+    } catch (err: any) {
+      logger.warn({ err: err?.message }, 'Socket.IO Redis adapter initialization skipped');
+    }
+  }
 
   io.use(async (socket: AuthedSocket, next) => {
     try {
@@ -184,9 +205,18 @@ export function emitToUser(userId: string, event: string, payload: unknown): voi
 }
 
 export async function closeSocketServer(): Promise<void> {
-  if (!io) return;
-  await new Promise<void>(resolve => {
-    io?.close(() => resolve());
-  });
-  io = null;
+  if (io) {
+    await new Promise<void>(resolve => {
+      io?.close(() => resolve());
+    });
+    io = null;
+  }
+  if (pubClient) {
+    await pubClient.quit().catch(() => pubClient?.disconnect());
+    pubClient = null;
+  }
+  if (subClient) {
+    await subClient.quit().catch(() => subClient?.disconnect());
+    subClient = null;
+  }
 }

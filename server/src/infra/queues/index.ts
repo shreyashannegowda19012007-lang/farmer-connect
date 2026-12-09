@@ -113,29 +113,53 @@ export async function runReconciliationCheck(triggeredBy = 'MANUAL'): Promise<Re
   return await reconciliationService.runDailyReconciliation(triggeredBy);
 }
 
+const defaultJobOptions = {
+  removeOnComplete: { count: 500, age: 86_400 },
+  removeOnFail: { count: 1000, age: 604_800 },
+};
+
 function getOrCreateQueues() {
   if (!notificationsQueue) {
-    notificationsQueue = new Queue<NotificationJobData>('notifications', { connection: queueConnection });
+    notificationsQueue = new Queue<NotificationJobData>('notifications', {
+      connection: queueConnection,
+      defaultJobOptions,
+    });
   }
   if (!payoutsQueue) {
-    payoutsQueue = new Queue<Record<string, unknown>>('payouts', { connection: queueConnection });
+    payoutsQueue = new Queue<Record<string, unknown>>('payouts', {
+      connection: queueConnection,
+      defaultJobOptions,
+    });
   }
   if (!reconciliationQueue) {
     reconciliationQueue = new Queue<Record<string, unknown>, ReconciliationReport>('reconciliation', {
       connection: queueConnection,
+      defaultJobOptions,
     });
   }
   if (!aiJobsQueue) {
-    aiJobsQueue = new Queue<Record<string, unknown>>('ai-jobs', { connection: queueConnection });
+    aiJobsQueue = new Queue<Record<string, unknown>>('ai-jobs', {
+      connection: queueConnection,
+      defaultJobOptions,
+    });
   }
   if (!reservationsQueue) {
-    reservationsQueue = new Queue<ReservationSweepJobData>('reservations', { connection: queueConnection });
+    reservationsQueue = new Queue<ReservationSweepJobData>('reservations', {
+      connection: queueConnection,
+      defaultJobOptions,
+    });
   }
   if (!pilotMetricsQueue) {
-    pilotMetricsQueue = new Queue<Record<string, unknown>>('pilot-metrics', { connection: queueConnection });
+    pilotMetricsQueue = new Queue<Record<string, unknown>>('pilot-metrics', {
+      connection: queueConnection,
+      defaultJobOptions,
+    });
   }
   if (!standingOrdersQueue) {
-    standingOrdersQueue = new Queue<Record<string, unknown>>('standing-orders', { connection: queueConnection });
+    standingOrdersQueue = new Queue<Record<string, unknown>>('standing-orders', {
+      connection: queueConnection,
+      defaultJobOptions,
+    });
   }
   return {
     notificationsQueue,

@@ -238,9 +238,26 @@ export class StandingOrdersService {
     }
 
     const produceId = candidateProduce.id;
+    const standingLockToken = await acquireLockWithWait(`standing-order:${id}`, 8000, 2000);
+    if (!standingLockToken) {
+      throw new Error('CONCURRENT_LOCK_BUSY');
+    }
     const lockToken = await acquireLockWithWait(`produce-stock:${produceId}`, 8000, 2000);
+    if (!lockToken) {
+      await releaseLock(`standing-order:${id}`, standingLockToken);
+      throw new Error('CONCURRENT_LOCK_BUSY');
+    }
     try {
       const result = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "id" FROM "B2bStandingOrder" WHERE "id" = ${id} FOR UPDATE`;
+        const lockedStanding = await tx.b2bStandingOrder.findUnique({ where: { id } });
+        if (!lockedStanding || lockedStanding.status !== StandingOrderStatus.ACTIVE) {
+          throw new Error('VALIDATION:Standing order must be ACTIVE to execute');
+        }
+        if (actorRole === 'SYSTEM' && lockedStanding.nextRunAt > new Date()) {
+          throw new Error('ALREADY_EXECUTED_FOR_CYCLE');
+        }
+
         await tx.$queryRaw`SELECT "id" FROM "Produce" WHERE "id" = ${produceId} FOR UPDATE`;
         const produce = await tx.produce.findUnique({ where: { id: produceId } });
         if (!produce || produce.status !== ProduceStatus.AVAILABLE) {
@@ -365,6 +382,7 @@ export class StandingOrdersService {
       if (lockToken) {
         await releaseLock(`produce-stock:${produceId}`, lockToken);
       }
+      await releaseLock(`standing-order:${id}`, standingLockToken);
     }
   }
 

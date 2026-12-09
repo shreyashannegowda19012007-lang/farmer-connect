@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -982,6 +983,93 @@ void main() {
       await tester.pumpAndSettle();
       expect(dispatched, isTrue);
       expect(find.textContaining('Shipment: ASSIGNED · ETA 69m'), findsOneWidget);
+    });
+  });
+
+  group('Production Resilience: Refresh Deduplication & Offline Orders Cache', () {
+    test('deduplicates concurrent 401 refresh calls so rotating tokens are refreshed once', () async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'expired', refreshToken: 'refresh-1'));
+      int refreshCalls = 0;
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/auth/refresh')) {
+          refreshCalls += 1;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'token': 'fresh-jwt', 'refreshToken': 'refresh-2'},
+            }),
+            200,
+          );
+        }
+        if (req.headers['Authorization'] == 'Bearer expired') {
+          return http.Response(jsonEncode({'message': 'Expired'}), 401);
+        }
+        return http.Response(jsonEncode({'success': true, 'data': {'ok': true}}), 200);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      await Future.wait([
+        api.getJson('/orders/mine'),
+        api.getJson('/produce/mine'),
+        api.getJson('/payouts/mine'),
+      ]);
+      expect(refreshCalls, 1);
+    });
+
+    testWidgets('OrdersScreen renders offline cached orders banner on SocketException', (tester) async {
+      final storage = MemoryTokenStorage();
+      await storage.writeTokens(const AuthTokens(accessToken: 'jwt'));
+      bool offline = false;
+
+      final client = MockClient((req) async {
+        if (offline) throw const SocketException('Network down');
+        if (req.url.path.endsWith('/orders/mine')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'orders': [
+                  {
+                    'id': 'ord-cache-1',
+                    'status': 'READY_FOR_PICKUP',
+                    'fulfillmentMode': 'ROUTE_PICKUP',
+                    'agreedQuantity': 5,
+                    'agreedPrice': 50,
+                    'buyer': {'name': 'Kiran'},
+                    'produce': {'crop': 'Tomato', 'unit': 'KG'},
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/b2b/standing-orders/mine')) {
+          return http.Response(jsonEncode({'success': true, 'data': {'standingOrders': []}}), 200);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = ApiClient(baseUrl: 'http://localhost:3001/api', tokenStorage: storage, httpClient: client);
+      final repo = OrdersRepository(apiClient: api);
+      // Seed cache while online
+      await repo.fetchMyOrders();
+
+      offline = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OrdersScreen(repository: repo, localeController: AppLocaleController()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Offline Cached Mode'), findsOneWidget);
+      expect(find.textContaining('Tomato'), findsOneWidget);
     });
   });
 }

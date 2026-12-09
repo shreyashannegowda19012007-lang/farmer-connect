@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/api_client.dart';
 import '../../l10n/app_strings.dart';
 import '../trust_ops/order_chat_screen.dart';
 import '../trust_ops/trust_ops_repository.dart';
@@ -25,6 +26,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   List<FarmerOrderModel> _orders = [];
   List<StandingOrderSummaryModel> _standingOrders = [];
   bool _loading = true;
+  bool _isOfflineFallback = false;
   String? _error;
 
   @override
@@ -37,6 +39,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _isOfflineFallback = false;
     });
     try {
       final results = await Future.wait([
@@ -49,7 +52,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
         _standingOrders = results[1] as List<StandingOrderSummaryModel>;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      final cached = await widget.repository.fetchCachedOrders();
+      if (!mounted) return;
+      if (e is ApiException && e.isOffline && cached.isNotEmpty) {
+        setState(() {
+          _orders = cached;
+          _isOfflineFallback = true;
+          _error = null;
+        });
+      } else {
+        setState(() => _error = e.toString());
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -223,13 +236,52 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Widget build(BuildContext context) {
     final t = widget.localeController.t;
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return Center(child: Text(_error!, style: const TextStyle(color: Color(0xFFA8071A))));
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFA8071A))),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_isOfflineFallback)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBE6),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFE58F)),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Offline Cached Mode — showing last synced orders. Pull or tap Retry when connected.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF614700)),
+                    ),
+                  ),
+                  TextButton(onPressed: _load, child: const Text('Retry')),
+                ],
+              ),
+            ),
           Text('${t('tab_orders')} (${_orders.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
           if (_standingOrders.isNotEmpty) ...[

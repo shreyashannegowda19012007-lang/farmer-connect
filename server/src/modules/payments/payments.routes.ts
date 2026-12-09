@@ -58,7 +58,7 @@ router.get('/', authenticate, async (req, res) => {
             supplier: { select: { id: true, name: true } },
           },
         },
-        buyer: { select: { id: true, name: true, email: true } },
+        buyer: { select: { id: true, name: true } },
         refunds: true,
       },
       orderBy: { createdAt: 'desc' },

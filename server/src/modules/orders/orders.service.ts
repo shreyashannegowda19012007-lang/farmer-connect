@@ -126,6 +126,9 @@ export class OrdersService {
     req?: Request
   ) {
     const lockToken = await acquireLockWithWait(`produce-stock:${produceId}`, 8000, 2000);
+    if (!lockToken) {
+      throw new Error('CONCURRENT_LOCK_BUSY');
+    }
     try {
       const order = await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT "id" FROM "Produce" WHERE "id" = ${produceId} FOR UPDATE`;
@@ -150,6 +153,7 @@ export class OrdersService {
         }
 
         if (requirementId) {
+          await tx.$queryRaw`SELECT "id" FROM "Requirement" WHERE "id" = ${requirementId} FOR UPDATE`;
           const reqCheck = await tx.requirement.findUnique({ where: { id: requirementId } });
           if (!reqCheck || reqCheck.buyerId !== buyerId || reqCheck.status !== RequirementStatus.OPEN) {
             throw new Error('INVALID_REQUIREMENT');
@@ -267,6 +271,7 @@ export class OrdersService {
     let generatedHandoverId: string | null = null;
 
     const updatedOrder = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
       const currentOrder = await tx.order.findUnique({
         where: { id: orderId },
         include: { produce: { select: { managedByFpoId: true } } },
@@ -344,6 +349,7 @@ export class OrdersService {
       });
 
       if (nextStatus === OrderStatus.CANCELLED) {
+        await tx.$queryRaw`SELECT "id" FROM "Produce" WHERE "id" = ${currentOrder.produceId} FOR UPDATE`;
         const produce = await tx.produce.findUnique({ where: { id: currentOrder.produceId } });
         if (produce) {
           await tx.produce.update({
@@ -356,6 +362,7 @@ export class OrdersService {
         }
 
         if (currentOrder.pickupSlotId) {
+          await tx.$queryRaw`SELECT "id" FROM "PickupSlot" WHERE "id" = ${currentOrder.pickupSlotId} FOR UPDATE`;
           await tx.pickupSlot.updateMany({
             where: { id: currentOrder.pickupSlotId, bookedCount: { gt: 0 } },
             data: { bookedCount: { decrement: 1 } },
@@ -363,6 +370,7 @@ export class OrdersService {
         }
 
         if (currentOrder.requirementId) {
+          await tx.$queryRaw`SELECT "id" FROM "Requirement" WHERE "id" = ${currentOrder.requirementId} FOR UPDATE`;
           const linkedReq = await tx.requirement.findUnique({ where: { id: currentOrder.requirementId } });
           if (linkedReq && linkedReq.status !== RequirementStatus.CANCELLED) {
             await tx.requirement.update({

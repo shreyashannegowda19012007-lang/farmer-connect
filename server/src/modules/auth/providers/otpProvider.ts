@@ -44,6 +44,7 @@ export class Msg91OtpProvider implements OtpProvider {
         mobile,
         otp: code,
       }),
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!resp.ok) {

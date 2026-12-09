@@ -80,8 +80,8 @@ router.get('/', authenticate, async (req, res) => {
             produce: { select: { crop: true } },
           },
         },
-        buyer: { select: { id: true, name: true, email: true } },
-        supplier: { select: { id: true, name: true, email: true } },
+        buyer: { select: { id: true, name: true } },
+        supplier: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -104,8 +104,8 @@ router.get('/:id', authenticate, async (req, res) => {
       where: { id: entryId },
       include: {
         order: true,
-        buyer: { select: { id: true, name: true, email: true } },
-        supplier: { select: { id: true, name: true, email: true } },
+        buyer: { select: { id: true, name: true } },
+        supplier: { select: { id: true, name: true } },
       },
     });
     if (!entry) return res.status(404).json({ success: false, message: 'Escrow entry not found' });

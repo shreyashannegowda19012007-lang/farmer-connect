@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../../core/api_client.dart';
 import 'order_models.dart';
 
@@ -5,12 +6,35 @@ class OrdersRepository {
   OrdersRepository({required ApiClient apiClient}) : _api = apiClient;
 
   final ApiClient _api;
+  static const _ordersCacheKey = 'cached_farmer_orders';
 
   Future<List<FarmerOrderModel>> fetchMyOrders() async {
     final res = await _api.getJson('/orders/mine');
     final data = res['data'] as Map<String, dynamic>? ?? const {};
     final list = (data['orders'] as List?) ?? const [];
+    try {
+      await _api.tokenStorage.writeCache(_ordersCacheKey, jsonEncode(list));
+    } catch (_) {
+      // Cache persistence is best-effort
+    }
     return list.map((e) => FarmerOrderModel.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<FarmerOrderModel>> fetchCachedOrders() async {
+    try {
+      final raw = await _api.tokenStorage.readCache(_ordersCacheKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map<String, dynamic>>()
+            .map(FarmerOrderModel.fromJson)
+            .toList();
+      }
+    } catch (_) {
+      // Ignore corrupt cache
+    }
+    return const [];
   }
 
   Future<void> advanceStatus(String orderId, String nextStatus) async {

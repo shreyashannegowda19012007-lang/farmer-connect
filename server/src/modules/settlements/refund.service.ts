@@ -49,6 +49,7 @@ export class RefundService {
 
     const capturedPayments = await tx.payment.findMany({
       where: { orderId: params.orderId, status: PaymentStatus.CAPTURED },
+      orderBy: { createdAt: 'asc' },
     });
 
     const provider = getPaymentProvider();
@@ -56,7 +57,10 @@ export class RefundService {
     const creditNoteIds: string[] = [];
     let totalRefundedNowPaise = 0;
 
-    for (const payment of capturedPayments) {
+    for (const pRow of capturedPayments) {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${pRow.id} FOR UPDATE`;
+      const payment = await tx.payment.findUnique({ where: { id: pRow.id } });
+      if (!payment || payment.status !== PaymentStatus.CAPTURED) continue;
       const remainingRefundable = payment.amount - payment.refundedAmountPaise;
       if (remainingRefundable <= 0) continue;
 
@@ -220,9 +224,11 @@ export class RefundService {
         throw new Error('OVER_REFUND_EXCEEDS_REMAINING');
       }
 
-      // Guard if payout was already TRANSFERRED to farmer
-      const transferredPayout = payment.farmerPayouts.find(p => p.status === 'TRANSFERRED');
-      if (transferredPayout) {
+      // Guard if payout is already PROCESSING or TRANSFERRED to farmer
+      const inFlightOrDone = payment.farmerPayouts.find(
+        p => p.status === PayoutStatus.TRANSFERRED || p.status === PayoutStatus.PROCESSING
+      );
+      if (inFlightOrDone) {
         throw new Error('PAYOUT_ALREADY_TRANSFERRED');
       }
 
@@ -376,8 +382,10 @@ export class RefundService {
     });
     if (!payment) throw new Error('PAYMENT_NOT_FOUND');
 
-    const transferredPayout = payment.farmerPayouts.find(p => p.status === PayoutStatus.TRANSFERRED);
-    if (transferredPayout) {
+    const inFlightOrDone = payment.farmerPayouts.find(
+      p => p.status === PayoutStatus.TRANSFERRED || p.status === PayoutStatus.PROCESSING
+    );
+    if (inFlightOrDone) {
       throw new Error('PAYOUT_ALREADY_TRANSFERRED');
     }
 

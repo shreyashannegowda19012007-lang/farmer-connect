@@ -35,6 +35,7 @@ export class FcmPushProvider implements IPushProvider {
         notification: { title: input.title, body: input.body },
         data: input.data || {},
       }),
+      signal: AbortSignal.timeout(8000),
     });
     const json = (await resp.json().catch(() => ({}))) as { multicast_id?: string | number };
     if (!resp.ok) {
@@ -80,6 +81,7 @@ export class Msg91SmsProvider implements ISmsProvider {
         mobiles: input.phone.replace(/^\+/, ''),
         VAR1: input.message,
       }),
+      signal: AbortSignal.timeout(8000),
     });
     const json = (await resp.json().catch(() => ({}))) as { request_id?: string };
     if (!resp.ok) {
@@ -129,6 +131,7 @@ export class WhatsAppBusinessProvider implements IWhatsAppProvider {
         type: 'text',
         text: { body: `${input.title}: ${input.body}` },
       }),
+      signal: AbortSignal.timeout(8000),
     });
     const json = (await resp.json().catch(() => ({}))) as {
       messages?: Array<{ id?: string }>;
@@ -152,16 +155,16 @@ export class WhatsAppBusinessProvider implements IWhatsAppProvider {
 export class SesEmailProvider implements IEmailProvider {
   readonly providerName = 'ses';
 
-  async sendEmail(input: {
+  async sendEmail(_input: {
     to: string;
     subject: string;
     body: string;
   }): Promise<ChannelDeliveryResult> {
-    // Live SES SDK integration uses IAM credentials configured via AWS_REGION / AWS_ACCESS_KEY_ID.
     return {
       provider: this.providerName,
-      providerRef: `ses_${Date.now()}_${Buffer.from(input.to).toString('hex').slice(0, 8)}`,
-      status: 'SENT',
+      providerRef: '',
+      status: 'FAILED',
+      errorMessage: 'AWS SES SDK client not yet configured; use EMAIL_PROVIDER=mock for sandbox notifications',
     };
   }
 }

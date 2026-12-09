@@ -50,6 +50,7 @@ export class EscrowService {
     }
 
     const lockRes = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`;
       const currentPayment = await tx.payment.findUnique({
         where: { id: paymentId },
         include: {
@@ -201,6 +202,7 @@ export class EscrowService {
     }
 
     const releaseResult = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`;
       const currentPayment = await tx.payment.findUnique({ where: { id: paymentId } });
       if (!currentPayment) throw new Error('PAYMENT_NOT_FOUND');
 

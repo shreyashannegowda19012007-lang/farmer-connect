@@ -1,13 +1,13 @@
 # Phase 6 Automated Load & Concurrency Test Report
 
-- **Timestamp (UTC)**: 2026-12-08T13:32:23.877Z
+- **Timestamp (UTC)**: 2026-12-09T17:22:18.383Z
 - **Target**: `Compiled Express + PostGIS 16 + Redis 7 (dist/index.js)` (PostgreSQL 16 + PostGIS + Redis 7)
 
 ## Summary Results
 
 | Scenario | Concurrency / Load | Measured Outcome | Status |
 | --- | --- | --- | --- |
-| 1. Corridor & Nearby Geo Burst | 100 concurrent HTTP requests | **0** 5xx errors · **p50 = 167.07 ms** · **p95 = 282.42 ms** (< 300 ms target) · **p99 = 286.71 ms** | PASS |
+| 1. Corridor & Nearby Geo Burst | 100 concurrent HTTP requests | **0** 5xx errors · **p50 = 145.21 ms** · **p95 = 226.22 ms** (< 300 ms target) · **p99 = 227.71 ms** | PASS |
 | 2. Flash-Sale Atomic Reservation | 25 Travellers racing for 20 kg (5 kg each) | Exact **4** `201 Created` · **21** `409 Conflict` (`INSUFFICIENT_INVENTORY`: 21) · **0** 5xx · **20 kg** reserved (zero oversell) | PASS |
 | 3. Webhook Replay Concurrency Burst | 20 concurrent HMAC-signed `payment.captured` | **20** `200 OK` · **1** processed · **19** idempotent duplicates · **1** `EscrowLedger` · **1** `GstInvoice` | PASS |
 | 4. Auth Rate-Limit & Health Isolation | 6 rapid burst OTP requests | **6/6** enforced `429` while `/api/health/ready` = `200` & `/api/auth/me` = `200` | PASS |
@@ -17,15 +17,15 @@
 
 ```json
 {
-  "executedAt": "2026-12-08T13:32:23.877Z",
+  "executedAt": "2026-12-09T17:22:18.383Z",
   "target": "Compiled Express + PostGIS 16 + Redis 7 (dist/index.js)",
   "scenario1GeoBurst": {
     "requests": 100,
     "status200Count": 100,
     "errors5xx": 0,
-    "p50Ms": 167.07,
-    "p95Ms": 282.42,
-    "p99Ms": 286.71
+    "p50Ms": 145.21,
+    "p95Ms": 226.22,
+    "p99Ms": 227.71
   },
   "scenario2FlashSaleContention": {
     "concurrentTravellers": 25,
